@@ -4,6 +4,8 @@
 
   const RN = window.RN;
   const Sync = window.ReviewNotesSync;
+  const Todo = window.ReviewNotesTodo;
+  const workspaceNav = document.getElementById("workspace-nav");
   const view = document.getElementById("view");
   const nav = document.getElementById("nav");
   const toastRoot = document.getElementById("toast-root");
@@ -36,22 +38,15 @@
     status: "상태",
   };
 
-  const SAMPLE = `[레뷰] 캠페인 선정 안내
-[서울 마포] '오늘도파스타' 캠페인에 선정되셨습니다🎉
-■ 제공내역 : 파스타 2종 + 음료 2잔 (5만원 상당)
-■ 방문기간 : 11.15(토) ~ 11.30(일)
-■ 리뷰 등록기간 : 11.16 ~ 12.07
-■ 주소 : 서울 마포구 동교로 123 1층
-■ 필수 키워드 : 연남동 파스타, 연남동 맛집
-■ 가이드
-- 사진 15장 이상, 지도 첨부 필수
-https://www.revu.net/campaign/123456`;
+  const CAMPAIGN_STATUSES = ["당첨", "방문 완료", "리뷰 작성 완료"];
 
   const TITLES = {
-    home: "체험단 노트",
+    home: "Blog",
     new: "체험단 추가",
     edit: "캠페인 수정",
     list: "캠페인 목록",
+    todo: "Todo",
+    "todo-settings": "할 일 설정",
     calendar: "캘린더",
     stats: "절약 금액",
     settings: "설정",
@@ -74,8 +69,13 @@ https://www.revu.net/campaign/123456`;
 
   let currentKey = null;
   let viewState = {};
+  const calendarViews = {
+    calendar: { month: null, selected: null },
+    todo: { month: null, selected: null },
+  };
   let syncTimer;
   let syncPending = false;
+  let backupStatus = "";
 
   function esc(value) {
     return String(value ?? "").replace(/[&<>"']/g, (ch) => ({
@@ -117,11 +117,13 @@ https://www.revu.net/campaign/123456`;
     left: (s) => icon(s, '<path d="m15 18-6-6 6-6"/>'),
     right: (s) => icon(s, '<path d="m9 18 6-6-6-6"/>'),
     down: (s) => icon(s, '<path d="m6 9 6 6 6-6"/>', 2, "chev"),
-    clipboard: (s) => icon(s, '<rect x="8" y="2.5" width="8" height="4" rx="1"/><path d="M16 4.5h2a2 2 0 0 1 2 2V20a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V6.5a2 2 0 0 1 2-2h2"/><path d="M9 13h6M9 17h4"/>'),
     link: (s) => icon(s, '<path d="M10 13a5 5 0 0 0 7.5.5l3-3a5 5 0 0 0-7-7l-1.7 1.7"/><path d="M14 11a5 5 0 0 0-7.5-.5l-3 3a5 5 0 0 0 7 7l1.7-1.7"/>'),
     pin: (s) => icon(s, '<path d="M20 10c0 6-8 12-8 12s-8-6-8-12a8 8 0 0 1 16 0z"/><circle cx="12" cy="10" r="3"/>'),
     search: (s) => icon(s, '<circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/>'),
     trash: (s) => icon(s, '<path d="M3 6h18M8 6V4h8v2M19 6l-1 14H6L5 6"/>'),
+    pencil: (s) => icon(s, '<path d="m14 5 5 5M4 20l4-.8L20 7a2.8 2.8 0 0 0-4-4L4.8 16 4 20z"/>'),
+    arrow: (s) => icon(s, '<path d="M4 12h15m-6-6 6 6-6 6"/>'),
+    close: (s) => icon(s, '<path d="m6 6 12 12M18 6 6 18"/>'),
     spark: (s) => icon(s, '<path d="M12 3v4M12 17v4M3 12h4M17 12h4M5.6 5.6l2.8 2.8M15.6 15.6l2.8 2.8M5.6 18.4l2.8-2.8M15.6 8.4l2.8-2.8"/>'),
   };
 
@@ -157,8 +159,11 @@ https://www.revu.net/campaign/123456`;
     const parts = pathPart.split("/").filter(Boolean);
     const params = new URLSearchParams(query);
     const path = `/${parts.join("/")}`;
-    if (parts.length === 0) return { name: "home", path: "/", params, id: null };
+    if (parts.length === 0 && Todo) return { name: "todo", path: "/todo", params, id: null };
     if (parts[0] === "new") return { name: "new", path, params, id: null };
+    if (parts[0] === "todo" && Todo) {
+      return { name: parts[1] === "settings" ? "todo-settings" : "todo", path, params, id: null };
+    }
     if (parts[0] === "calendar") return { name: "calendar", path, params, id: null };
     if (parts[0] === "list") return { name: "list", path, params, id: null };
     if (parts[0] === "stats") return { name: "stats", path, params, id: null };
@@ -167,7 +172,7 @@ https://www.revu.net/campaign/123456`;
       return { name: "edit", path, params, id: decodeURIComponent(parts[1]) };
     }
     if (parts[0] === "c" && parts[1]) return { name: "detail", path, params, id: decodeURIComponent(parts[1]) };
-    return { name: "home", path: "/", params, id: null };
+    return { name: "home", path: "/blog", params, id: null };
   }
 
   function freshView(route) {
@@ -188,7 +193,6 @@ https://www.revu.net/campaign/123456`;
         original: { ...initial },
         amountText: initial.amount != null ? initial.amount.toLocaleString("ko-KR") : "",
         auto: new Set(),
-        pasteOpen: route.name === "new",
         message: "",
         parseNote: null,
         saving: false,
@@ -203,7 +207,7 @@ https://www.revu.net/campaign/123456`;
         sort: "urgent",
       };
     }
-    if (route.name === "calendar") return { month: null, selected: null };
+    if (route.name === "calendar" || route.name === "todo") return calendarViews[route.name];
     if (route.name === "stats") return { open: null };
     if (route.name === "settings") return { list: state.platforms.slice(), name: "", status: null, syncCode: "", showSyncCode: false };
     if (route.name === "detail") return { copied: false, busy: false };
@@ -224,8 +228,17 @@ https://www.revu.net/campaign/123456`;
         viewState = freshView(parseRoute());
       }
       const route = parseRoute();
+      const todoMode = route.name === "todo" || route.name === "todo-settings";
+      if (workspaceNav && Todo) {
+        workspaceNav.hidden = false;
+        workspaceNav.innerHTML = workspaceNavHtml(todoMode);
+      }
       view.innerHTML = pageHtml(route);
-      nav.innerHTML = navHtml(route);
+      view.classList?.toggle("content--todo", todoMode);
+      const sheet = document.getElementById("todo-sheet");
+      sheet?.showModal();
+      nav.hidden = todoMode;
+      nav.innerHTML = todoMode ? "" : navHtml(route);
       document.title = TITLES[route.name] || "체험단 노트";
       if (routeChanged) window.scrollTo(0, 0);
       if (focusId) {
@@ -255,6 +268,8 @@ https://www.revu.net/campaign/123456`;
     if (route.name === "home") return dashboard();
     if (route.name === "new" || route.name === "edit") return formPage();
     if (route.name === "list") return listPage();
+    if (route.name === "todo") return calendarPage(true);
+    if (route.name === "todo-settings") return todoSettingsPage();
     if (route.name === "calendar") return calendarPage();
     if (route.name === "stats") return statsPage();
     if (route.name === "settings") return settingsPage();
@@ -262,16 +277,22 @@ https://www.revu.net/campaign/123456`;
     return dashboard();
   }
 
+  function workspaceNavHtml(todoMode) {
+    return `
+      <a id="workspace-todo" href="#/todo"${todoMode ? ' aria-current="page"' : ""}>Todo</a>
+      <a id="workspace-campaign" href="#/blog"${todoMode ? "" : ' aria-current="page"'}>Blog</a>`;
+  }
+
   function navHtml(route) {
     const tabs = [
-      ["/", "홈", "home", false],
+      ["/blog", "홈", "home", false],
       ["/calendar", "캘린더", "calendar", false],
       ["/new", "추가", "plus", true],
       ["/list", "목록", "list", false],
       ["/stats", "통계", "chart", false],
     ];
     return tabs.map(([href, label, name, primary]) => {
-      const active = href === "/" ? route.path === "/" : route.path.startsWith(href);
+      const active = href === "/blog" ? route.name === "home" : route.path.startsWith(href);
       return `<a href="#${href}" class="tab${active ? " active" : ""}${primary ? " primary" : ""}"${active ? ' aria-current="page"' : ""}><span class="tab-icon">${icons[name](primary ? 24 : 22)}</span><span class="tab-label">${label}</span></a>`;
     }).join("");
   }
@@ -285,23 +306,31 @@ https://www.revu.net/campaign/123456`;
   }
 
   function pageHeader(title, subHtml, actionHtml) {
-    const action = actionHtml || `<a href="#/settings" class="icon-btn" aria-label="설정">${icons.settings(20)}</a>`;
+    const action = actionHtml || settingsButton();
     return `<header class="page-header"><div><h1>${esc(title)}</h1>${subHtml ? `<p class="sub">${subHtml}</p>` : ""}</div>${action}</header>`;
+  }
+
+  function settingsButton(href = "#/settings") {
+    return `<a href="${href}" class="icon-btn" aria-label="설정">${icons.settings(20)}</a>`;
   }
 
   function backButton() {
     return `<button type="button" class="icon-btn" data-action="back" aria-label="뒤로">${icons.left(20)}</button>`;
   }
 
+  function displayCampaignStatus(status) {
+    return status === "종료" ? "리뷰 작성 완료" : status === "취소" ? "" : status;
+  }
+
   function statusBadge(status) {
+    const label = displayCampaignStatus(status);
+    if (!label) return "";
     const cls = {
       "당첨": "s-won",
       "방문 완료": "s-visited",
       "리뷰 작성 완료": "s-reviewed",
-      "종료": "s-closed",
-      "취소": "s-cancel",
-    }[status] || "s-won";
-    return `<span class="badge status ${cls}">${esc(status)}</span>`;
+    }[label] || "s-won";
+    return `<span class="badge status ${cls}">${esc(label)}</span>`;
   }
 
   function ddayBadge(date, today) {
@@ -317,8 +346,6 @@ https://www.revu.net/campaign/123456`;
   }
 
   function campaignCard(campaign, today, events = RN.upcomingEvents([campaign], today)) {
-    const overdue = events.some((event) => !event.done && RN.diffDays(today, event.date) < 0);
-    const cancelled = campaign.status === "취소";
     const eventHtml = events.length
       ? events.map((event) => {
         const status = event.done
@@ -332,7 +359,13 @@ https://www.revu.net/campaign/123456`;
     const offerHtml = (campaign.offer || campaign.amount != null)
       ? `<p class="cc-offer">${campaign.offer ? `<span class="ellipsis">${esc(campaign.offer.split("\n")[0])}</span>` : ""}${campaign.amount != null ? `<span class="cc-amount">${esc(RN.formatWon(campaign.amount))}</span>` : ""}</p>`
       : "";
-    return `<div class="campaign-card${overdue ? " overdue" : ""}${cancelled ? " cancelled" : ""}"><a class="cc-main" href="#/c/${encodeURIComponent(campaign.id)}"><div class="cc-meta">${campaign.platform ? `<span class="chip platform">${esc(campaign.platform)}</span>` : ""}${campaign.category ? `<span class="cc-category">${esc(campaign.category)}</span>` : ""}${statusBadge(campaign.status)}</div><p class="cc-name">${esc(campaign.business_name)}</p>${eventHtml}${offerHtml}</a>${cancelled ? "" : reviewToggle(campaign, true)}</div>`;
+    const metadata = [campaign.platform, campaign.category].filter(Boolean).join(" · ");
+    return `<div class="campaign-card">
+      <a class="cc-main" href="#/c/${encodeURIComponent(campaign.id)}">
+        <div class="cc-meta">${metadata ? `<span class="cc-category">${esc(metadata)}</span>` : ""}${statusBadge(campaign.status)}</div>
+        <p class="cc-name">${esc(campaign.business_name)}</p>${offerHtml}${eventHtml}
+      </a>${reviewToggle(campaign, true)}
+    </div>`;
   }
 
   function dashboard() {
@@ -347,21 +380,11 @@ https://www.revu.net/campaign/123456`;
     });
     const later = groups.length - overdue.length - soon.length;
     const unwritten = state.campaigns.filter((campaign) => RN.needsReview(campaign.status));
-    const overdueReviews = unwritten.filter((campaign) => campaign.deadline && campaign.deadline < today);
     const undated = unwritten.filter((campaign) => !campaign.deadline && !scheduledIds.has(campaign.id));
     const thisMonth = RN.monthlySavings(state.campaigns).get(RN.monthKey(today));
-    const tone = overdueReviews.length ? " alert" : unwritten.length ? " warn" : "";
-    const foot = overdueReviews.length
-      ? `마감 지남 ${overdueReviews.length}건`
-      : unwritten.length
-        ? "작성 대기 중"
-        : "모두 완료!";
     let body = "";
     if (state.campaigns.length === 0) {
-      body = emptyBox(
-        "아직 등록된 체험단이 없어요",
-        `<p>당첨 문자나 카톡을 붙여넣으면 자동으로 채워 드려요.</p><div class="row gap"><a href="#/new" class="btn primary">${icons.clipboard(18)} 당첨 메시지 붙여넣기</a><a href="#/new" class="btn">${icons.plus(18)} 직접 입력</a></div>`,
-      );
+      body = emptyBox("아직 등록된 체험단이 없어요");
     } else {
       if (overdue.length) {
         body += `<section class="section"><h2 class="section-title danger">기한 지남 <span class="count">${overdue.length}</span></h2><div class="stack-sm">${overdue.map(({ campaign, events }) => campaignCard(campaign, today, events)).join("")}</div></section>`;
@@ -372,7 +395,13 @@ https://www.revu.net/campaign/123456`;
       }
       body += `<p class="muted small center">오늘 ${esc(RN.formatShort(today))} 기준 · 방문일과 리뷰 마감일이 가까운 순서</p>`;
     }
-    return `<div class="stack">${pageHeader("체험단 노트", `${date.getMonth() + 1}월 ${date.getDate()}일 ${RN.WEEKDAYS[date.getDay()]}요일`)}<div class="summary-grid"><a href="#/stats" class="summary savings"><span class="summary-label">${date.getMonth() + 1}월 절약 금액</span><strong class="summary-value">${esc(RN.formatWon(thisMonth?.total ?? 0))}</strong><span class="summary-foot">캠페인 ${thisMonth?.campaigns.length ?? 0}건</span></a><a href="#/list?filter=unwritten" class="summary unwritten${tone}"><span class="summary-label">미작성 리뷰</span><strong class="summary-value">${unwritten.length}건</strong><span class="summary-foot">${esc(foot)}</span></a></div>${body}</div>`;
+    const summary = `<div class="campaign-summary">
+      <a href="#/stats">${date.getMonth() + 1}월 절약 <strong>${esc(RN.formatWon(thisMonth?.total ?? 0))}</strong></a>
+      <a href="#/list?filter=unwritten">미작성 리뷰 <strong>${unwritten.length}건</strong></a>
+    </div>`;
+    const actions = `<div class="header-actions">${settingsButton()}<a href="#/new" class="quick-action" aria-label="체험단 추가">${icons.plus(20)}</a></div>`;
+    const dateLabel = `${date.getMonth() + 1}월 ${date.getDate()}일 ${RN.WEEKDAYS[date.getDay()]}요일`;
+    return `<div class="stack workspace-page workspace-home">${pageHeader(TITLES.home, dateLabel, actions)}${summary}${body}</div>`;
   }
 
   function field(opts) {
@@ -383,11 +412,10 @@ https://www.revu.net/campaign/123456`;
     return `<label class="${cls}"${attr}>${head}${opts.body}</label>`;
   }
 
-  function choiceChips(options, current, action, dangerValue) {
+  function choiceChips(options, current, action) {
     return `<div class="chips wrap">${options.map((option) => {
       const active = current === option ? " active" : "";
-      const danger = option === dangerValue ? " danger" : "";
-      return `<button type="button" class="chip-btn${active}${danger}" data-action="${action}" data-value="${esc(option)}">${esc(option)}</button>`;
+      return `<button type="button" class="chip-btn${active}" data-action="${action}" data-value="${esc(option)}">${esc(option)}</button>`;
     }).join("")}</div>`;
   }
 
@@ -397,7 +425,7 @@ https://www.revu.net/campaign/123456`;
     const auto = (key) => viewState.auto.has(key);
     const platforms = form.platform && !state.platforms.includes(form.platform) ? state.platforms.concat(form.platform) : state.platforms;
     const categories = form.category && !RN.CATEGORIES.includes(form.category) ? RN.CATEGORIES.concat(form.category) : RN.CATEGORIES.slice();
-    const paste = `<section class="card paste${viewState.pasteOpen ? " open" : ""}"><button type="button" class="paste-head" data-action="toggle-paste" aria-expanded="${viewState.pasteOpen ? "true" : "false"}"><span class="paste-icon">${icons.clipboard(20)}</span><span class="paste-title"><strong>당첨 메시지 붙여넣기</strong><span class="muted small">문자·카톡·메일 내용을 붙여넣으면 자동으로 채워져요</span></span>${icons.down(18)}</button>${viewState.pasteOpen ? `<div class="paste-body"><textarea id="paste-box" rows="7" aria-label="당첨 메시지" placeholder="예) [레뷰] 캠페인 선정 안내&#10;■ 제공내역 : 2인 코스 (6만원 상당)&#10;■ 방문기간 : 11.15 ~ 11.30&#10;■ 리뷰 마감 : 12.07">${esc(viewState.message)}</textarea><div class="row gap wrap"><button type="button" class="btn primary" id="parse-btn" data-action="parse" ${viewState.message.trim() && !viewState.parsing ? "" : "disabled"}>${icons.spark(18)} ${viewState.parsing ? "읽는 중..." : "자동 채우기"}</button><button type="button" class="btn" data-action="clipboard">클립보드에서 붙여넣기</button><button type="button" class="btn ghost small" data-action="sample">예시로 해보기</button></div></div>` : ""}</section>`;
+    const paste = `<section class="paste-entry" aria-label="당첨 메시지 붙여넣기"><textarea id="paste-box" rows="7" aria-label="당첨 메시지" placeholder="예) [레뷰] 캠페인 선정 안내&#10;■ 제공내역 : 2인 코스 (6만원 상당)&#10;■ 방문기간 : 11.15 ~ 11.30&#10;■ 리뷰 마감 : 12.07">${esc(viewState.message)}</textarea><div class="row gap wrap"><button type="button" class="btn primary" id="parse-btn" data-action="parse" ${viewState.message.trim() && !viewState.parsing ? "" : "disabled"}>${viewState.parsing ? "읽는 중..." : "작성하기"}</button></div></section>`;
     const note = viewState.parseNote ? `<p class="parse-note" role="status">${icons.spark(16)} ${esc(viewState.parseNote)}</p>` : "";
     const basics = `<section class="card fields">${field({
       label: "체험단",
@@ -472,7 +500,7 @@ https://www.revu.net/campaign/123456`;
       group: true,
       auto: auto("status"),
       autoKey: "status",
-      body: choiceChips(RN.STATUSES, form.status, "set-status", "취소"),
+      body: choiceChips(CAMPAIGN_STATUSES, displayCampaignStatus(form.status), "set-status"),
     })}</section>`;
     const notes = `<section class="card fields">${field({
       label: "필수 키워드",
@@ -501,7 +529,7 @@ https://www.revu.net/campaign/123456`;
       body: `<input id="f-review_url" data-field="review_url" type="url" inputmode="url" value="${esc(form.review_url)}" placeholder="https://blog.naver.com/..." maxlength="2000">`,
     })}</section>`;
     const error = viewState.error ? `<p class="form-error" role="alert">${esc(viewState.error)}</p>` : "";
-    return `<div class="stack">${pageHeader(viewState.mode === "edit" ? "캠페인 수정" : "체험단 추가", "", backButton())}<form id="campaign-form" data-form="campaign" class="stack form" autocomplete="off">${paste}${note}${basics}${dates}${notes}${error}<div class="sticky-actions"><button type="submit" class="btn primary block" ${viewState.saving ? "disabled" : ""}>${viewState.saving ? "저장 중..." : viewState.mode === "edit" ? "수정 완료" : "저장하기"}</button></div></form></div>`;
+    return `<div class="stack">${pageHeader(viewState.mode === "edit" ? "캠페인 수정" : "체험단 추가", "", backButton())}<form id="campaign-form" data-form="campaign" class="stack form${viewState.mode === "create" ? " campaign-create" : ""}" autocomplete="off">${paste}${note}${basics}${dates}${notes}${error}<div class="sticky-actions"><button type="submit" class="btn primary block" ${viewState.saving ? "disabled" : ""}>${viewState.saving ? "저장 중..." : viewState.mode === "edit" ? "수정 완료" : "저장하기"}</button></div></form></div>`;
   }
 
   function listPage() {
@@ -512,7 +540,7 @@ https://www.revu.net/campaign/123456`;
       if (campaign.platform && !names.includes(campaign.platform)) names.push(campaign.platform);
     }
     let filtered = state.campaigns.filter((campaign) => {
-      if (viewState.status === "unwritten" ? !RN.needsReview(campaign.status) : viewState.status && campaign.status !== viewState.status) return false;
+      if (viewState.status === "unwritten" ? !RN.needsReview(campaign.status) : viewState.status && displayCampaignStatus(campaign.status) !== viewState.status) return false;
       if (viewState.platform && campaign.platform !== viewState.platform) return false;
       if (!q) return true;
       return [campaign.business_name, campaign.platform, campaign.category, campaign.offer, campaign.region, campaign.phone, campaign.keywords, campaign.mission, campaign.guide].join(" ").toLowerCase().includes(q);
@@ -529,7 +557,7 @@ https://www.revu.net/campaign/123456`;
       });
     }
     const unwrittenCount = state.campaigns.filter((campaign) => RN.needsReview(campaign.status)).length;
-    const chips = [{ value: "", label: "전체" }, { value: "unwritten", label: `미작성 리뷰 ${unwrittenCount}` }].concat(RN.STATUSES.map((status) => ({ value: status, label: status })));
+    const chips = [{ value: "", label: "전체" }, { value: "unwritten", label: `미작성 리뷰 ${unwrittenCount}` }].concat(CAMPAIGN_STATUSES.map((status) => ({ value: status, label: status })));
     const chipHtml = chips.map((chip) => `<button type="button" class="chip-btn${viewState.status === chip.value ? " active" : ""}${chip.value === "unwritten" ? " warn" : ""}" data-action="list-status" data-value="${esc(chip.value)}">${esc(chip.label)}</button>`).join("");
     const options = names.map((name) => `<option value="${esc(name)}"${viewState.platform === name ? " selected" : ""}>${esc(name)}</option>`).join("");
     const list = filtered.length === 0
@@ -538,10 +566,20 @@ https://www.revu.net/campaign/123456`;
     return `<div class="stack">${pageHeader("캠페인 목록", `전체 ${state.campaigns.length}건`)}<div class="search">${icons.search(18)}<input id="search-q" type="search" placeholder="업체명, 지역, 키워드 검색" value="${esc(viewState.query)}" aria-label="검색"></div><div class="chips scroll" role="group" aria-label="상태 필터">${chipHtml}</div><div class="row gap"><select id="filter-platform" class="select" aria-label="체험단"><option value="">모든 체험단</option>${options}</select><select id="filter-sort" class="select" aria-label="정렬"><option value="urgent"${viewState.sort === "urgent" ? " selected" : ""}>급한 순</option><option value="recent"${viewState.sort === "recent" ? " selected" : ""}>최근 등록순</option></select></div>${list}</div>`;
   }
 
-  function calendarPage() {
+  function calendarPage(todoMode = false) {
     const today = state.today;
+    const todoData = todoMode ? Todo.read() : null;
+    const todoCategories = todoData ? Todo.categories(todoData) : [];
+    const todosByDate = new Map();
+    for (const task of todoData?.tasks ?? []) {
+      if (task.deleted) continue;
+      const tasks = todosByDate.get(task.workDate) ?? [];
+      tasks.push(task);
+      todosByDate.set(task.workDate, tasks);
+    }
+    const todoColors = new Map(todoCategories.map(({ id, color }) => [id, color]));
     const byDate = new Map();
-    for (const event of RN.campaignEvents(state.campaigns)) {
+    for (const event of todoMode ? [] : RN.campaignEvents(state.campaigns)) {
       const list = byDate.get(event.date) || [];
       list.push(event);
       byDate.set(event.date, list);
@@ -553,6 +591,34 @@ https://www.revu.net/campaign/123456`;
     const daysInMonth = new Date(year, month, 0).getDate();
     const cells = Array(first.getDay()).fill(null).concat(Array.from({ length: daysInMonth }, (_, index) => `${current}-${RN.pad(index + 1)}`));
     while (cells.length % 7) cells.push(null);
+    const dows = RN.WEEKDAYS.map((name, index) => `<div class="cal-dow${index === 0 ? " sun" : index === 6 ? " sat" : ""}">${name}</div>`).join("");
+    const cellHtml = cells.map((date) => {
+      if (!date) return `<div class="cal-blank"></div>`;
+      const list = byDate.get(date) || [];
+      const dow = RN.parseISO(date).getDay();
+      const tasks = todosByDate.get(date) ?? [];
+      const remaining = tasks.filter((task) => !task.done).length;
+      const colors = [...new Set(tasks.map((task) => todoColors.get(task.categoryId) ?? "#657087"))];
+      const marks = colors.slice(0, 4).map((color) => `<i style="--todo-color:${esc(color)}"></i>`).join("");
+      const badge = tasks.length ? `<span class="todo-day${remaining === 0 ? " complete" : ""}" aria-hidden="true"><span class="todo-dots">${marks}</span><span class="todo-day-count">${remaining === 0 ? icons.check(12) : remaining}</span></span>` : "";
+      const summary = todoMode ? `할 일 ${tasks.length}건, 완료 ${tasks.length - remaining}건` : `체험단 일정 ${list.length}건`;
+      const indicators = todoMode ? badge : campaignDateDots(list, date < today);
+      return `<button type="button" class="cal-cell${date === today ? " today" : ""}${date === day ? " selected" : ""}${dow === 0 ? " sun" : dow === 6 ? " sat" : ""}" data-action="cal-day" data-date="${date}" aria-pressed="${date === day}" aria-label="${esc(RN.formatShort(date))} ${summary}"><span class="cal-num">${Number(date.slice(8))}</span>${indicators}</button>`;
+    }).join("");
+    const legend = todoMode ? "" : '<div class="cal-legend"><span><i class="dot k-visit"></i> 방문</span><span><i class="dot k-visitEnd"></i> 방문 기한</span><span><i class="dot k-deadline"></i> 리뷰 마감</span></div>';
+    const calendar = `<div class="calendar">
+      <div class="cal-head">
+        <button type="button" class="icon-btn" data-action="cal-prev" aria-label="이전 달">${icons.left(18)}</button>
+        <h2 class="cal-title" aria-label="${esc(RN.monthLabel(current))}">${month}월</h2>
+        <button type="button" class="icon-btn" data-action="cal-next" aria-label="다음 달">${icons.right(18)}</button>
+      </div>
+      <div class="cal-grid">${dows}${cellHtml}</div>
+    </div>`;
+    if (todoMode) {
+      const tasks = todosByDate.get(day) ?? [];
+      return `<div class="stack workspace-page workspace-home">${pageHeader(TITLES.todo, "", settingsButton("#/todo/settings"))}<div class="todo-workspace">${calendar}${todoAgenda(tasks, todoCategories)}</div></div>`;
+    }
+
     const monthEvents = Array.from(byDate.values()).flat().filter((event) => event.date.startsWith(current));
     const visits = monthEvents.filter((event) => event.kind !== "deadline").length;
     const deadlines = monthEvents.filter((event) => event.kind === "deadline").length;
@@ -560,22 +626,189 @@ https://www.revu.net/campaign/123456`;
     const monthAgenda = RN.groupCampaignEvents(
       RN.upcomingEvents(state.campaigns, today).filter((event) => event.date.startsWith(current) && event.date >= day),
     );
-    const dows = RN.WEEKDAYS.map((name, index) => `<div class="cal-dow${index === 0 ? " sun" : index === 6 ? " sat" : ""}">${name}</div>`).join("");
-    const cellHtml = cells.map((date, index) => {
-      if (!date) return `<div class="cal-blank"></div>`;
-      const list = byDate.get(date) || [];
-      const dow = RN.parseISO(date).getDay();
-      const pills = list.slice(0, 3).map((event) => `<span class="cal-pill k-${event.kind}${event.done ? " done" : ""}${!event.done && date < today ? " late" : ""}">${esc(event.campaign.business_name)}</span>`).join("");
-      const more = list.length > 3 ? `<span class="cal-more">+${list.length - 3}</span>` : "";
-      return `<button type="button" class="cal-cell${date === today ? " today" : ""}${date === day ? " selected" : ""}${dow === 0 ? " sun" : dow === 6 ? " sat" : ""}" data-action="cal-day" data-date="${date}" aria-label="${esc(RN.formatShort(date))} 일정 ${list.length}건"><span class="cal-num">${Number(date.slice(8))}</span><span class="cal-pills">${pills}${more}</span></button>`;
-    }).join("");
     let agenda;
     if (dayAgenda.length === 0) {
-      agenda = `<p class="muted pad">이 날은 일정이 없어요.</p>${monthAgenda.length ? `<h2 class="section-title">${Number(current.slice(5))}월 남은 일정 <span class="count">${monthAgenda.length}</span></h2><div class="stack-sm">${monthAgenda.map(({ campaign, events }) => campaignCard(campaign, today, events)).join("")}</div>` : ""}`;
+      agenda = `<p class="muted pad">이 날의 체험단 일정은 없어요.</p>${monthAgenda.length ? `<h2 class="section-title">${Number(current.slice(5))}월 남은 일정 <span class="count">${monthAgenda.length}</span></h2><div class="stack-sm">${monthAgenda.map(({ campaign, events }) => campaignCard(campaign, today, events)).join("")}</div>` : ""}`;
     } else {
       agenda = `<div class="stack-sm">${dayAgenda.map(({ campaign, events }) => campaignCard(campaign, today, events)).join("")}</div>`;
     }
-    return `<div class="stack">${pageHeader("캘린더", `방문 ${visits}건 · 리뷰 마감 ${deadlines}건`)}<div class="card calendar"><div class="cal-head"><button type="button" class="icon-btn" data-action="cal-prev" aria-label="이전 달">${icons.left(20)}</button><button type="button" class="cal-title" data-action="cal-today">${esc(RN.monthLabel(current))}</button><button type="button" class="icon-btn" data-action="cal-next" aria-label="다음 달">${icons.right(20)}</button></div><div class="cal-grid">${dows}${cellHtml}</div><div class="cal-legend"><span><i class="dot k-visit"></i> 방문</span><span><i class="dot k-visitEnd"></i> 방문 기한</span><span><i class="dot k-deadline"></i> 리뷰 마감</span></div></div><section class="section"><h2 class="section-title">${esc(RN.formatShort(day))} ${day === today ? '<span class="chip">오늘</span>' : ""}<span class="count">${dayAgenda.length}</span></h2>${agenda}</section></div>`;
+    return `<div class="stack workspace-page">${pageHeader("체험단 캘린더", `방문 ${visits}건 · 리뷰 마감 ${deadlines}건`)}<div>${calendar}${legend}</div><section class="section"><h2 class="section-title">${esc(RN.formatShort(day))}<span class="count">${dayAgenda.length}</span></h2>${agenda}</section></div>`;
+  }
+
+  function campaignDateDots(events, past) {
+    if (events.length === 0) return "";
+    const byKind = new Map();
+    for (const event of events) {
+      if (!byKind.has(event.kind) || !event.done) byKind.set(event.kind, event);
+    }
+    const dots = Array.from(byKind.values(), ({ kind, done }) =>
+      `<i class="dot k-${kind}${done ? " done" : past ? " late" : ""}"></i>`,
+    ).join("");
+    return `<span class="cal-events" aria-hidden="true">${dots}</span>`;
+  }
+
+  function todoCategoryForm(canCancel = false) {
+    return `
+      <form class="todo-add" data-form="todo-category">
+        <input id="todo-category" name="name" aria-label="카테고리 이름" placeholder="카테고리 이름" value="${esc(viewState.todoCategoryName)}" maxlength="30" required>
+        <button type="submit" class="btn primary small">추가</button>
+        ${canCancel ? '<button type="button" class="btn ghost small" data-action="todo-cancel">취소</button>' : ""}
+      </form>`;
+  }
+
+  function todoSettingsPage() {
+    const back = `<a href="#/todo" class="icon-btn" aria-label="할 일로 돌아가기">${icons.left(20)}</a>`;
+    const categories = Todo.categories(Todo.read()).map((category) =>
+      `<li class="todo-category" style="--todo-color:${esc(category.color)}"><h3><i aria-hidden="true"></i>${esc(category.name)}</h3></li>`,
+    ).join("");
+    const error = viewState.todoError ? `<p class="form-error" role="alert">${esc(viewState.todoError)}</p>` : "";
+    return `<div class="stack">${pageHeader("할 일 설정", "", back)}<section class="card">
+      <h2 class="card-title">카테고리</h2>
+      <ul class="stack">${categories}</ul>
+      ${todoCategoryForm()}${error}
+    </section>${backupSettings()}</div>`;
+  }
+
+  function backupSettings() {
+    return `<section class="card stack-sm">
+      <h2 class="card-title">Todo · Blog 기록 백업</h2>
+      <p class="muted small">이 브라우저의 기록을 파일로 저장하거나, 다른 브라우저와 Dock 앱에서 가져올 수 있어요.</p>
+      <button type="button" class="btn" data-action="backup-export">백업 파일 다운로드</button>
+      <label class="field"><span class="field-label">백업 파일 가져오기</span><input id="backup-file" type="file" accept=".json,application/json"></label>
+      <p class="muted small" role="status" id="backup-status">${esc(backupStatus)}</p>
+    </section>`;
+  }
+
+  function downloadBackup() {
+    const { campaigns, platforms } = RN.loadLocal();
+    const backup = { format: "todo-blog-backup", version: 1, campaigns, platforms, todo: Todo.snapshot(Todo.read()) };
+    const url = URL.createObjectURL(new Blob([JSON.stringify(backup)], { type: "application/json" }));
+    const link = document.createElement("a");
+    link.href = url;
+    link.download = `todo-blog-backup-${RN.todayISO()}.json`;
+    document.body.append(link);
+    link.click();
+    link.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
+  }
+
+  async function restoreBackup(file) {
+    try {
+      if (file.size > 10_000_000) throw new Error("백업 파일이 너무 커요.");
+      const backup = JSON.parse(await file.text());
+      if (backup?.format !== "todo-blog-backup" || backup.version !== 1 ||
+          !Array.isArray(backup.campaigns) || !Array.isArray(backup.platforms) ||
+          !Array.isArray(backup.todo?.tasks) || !Array.isArray(backup.todo?.categories)) {
+        throw new Error("Todo · Blog에서 내려받은 백업 파일을 선택해 주세요.");
+      }
+      const imported = Todo.normalize(backup.todo);
+      if (imported.tasks.length !== backup.todo.tasks.length || imported.categories.length !== backup.todo.categories.length) {
+        throw new Error("할 일 기록이 올바르지 않은 백업이에요.");
+      }
+      const current = Todo.read();
+      const merged = { ...current };
+      for (const field of ["tasks", "categories"]) {
+        const records = new Map(current[field].map((row) => [row.id, row]));
+        for (const row of imported[field]) {
+          if (!records.has(row.id)) records.set(row.id, row);
+        }
+        merged[field] = [...records.values()];
+      }
+      const count = merged.tasks.filter((task) => !task.deleted).length - current.tasks.filter((task) => !task.deleted).length;
+      Todo.write({ ...merged, sync: { ...current.sync, pending: true } });
+      let campaigns;
+      try {
+        campaigns = RN.restoreLocalBackup(backup.campaigns, backup.platforms);
+      } catch (error) {
+        Todo.write(current);
+        throw error;
+      }
+      backupStatus = `할 일 ${count.toLocaleString("ko-KR")}건 · 체험단 ${campaigns.toLocaleString("ko-KR")}건을 추가했어요. 이미 있는 기록은 그대로 두었어요.`;
+      refreshSyncedData(true);
+      scheduleSync();
+    } catch (error) {
+      backupStatus = error instanceof SyntaxError ? "백업 파일을 읽지 못했어요." : error.message;
+    }
+    render();
+  }
+
+  function todoAgenda(tasks, categories) {
+    const categoryEntry = viewState.todoCategory ? todoCategoryForm(true) : "";
+    const groups = categories.map((category) => {
+      const composer = viewState.todoCategoryId === category.id ? `
+        <form class="todo-create" data-form="todo-create">
+          <span class="todo-create-marker" aria-hidden="true"></span>
+          <input id="todo-title" name="title" aria-label="${esc(category.name)} 할 일 입력" placeholder="할 일 입력" value="${esc(viewState.todoDraft)}" maxlength="200" enterkeyhint="done" required>
+        </form>` : "";
+      const items = tasks.filter((task) => task.categoryId === category.id)
+        .sort((a, b) => Number(a.done) - Number(b.done) || a.createdAt - b.createdAt || a.id.localeCompare(b.id))
+        .map(todoRow).join("");
+      return `<section class="todo-group" style="--todo-color:${esc(category.color)}">
+        <div class="todo-category"><h3><i aria-hidden="true"></i>${esc(category.name)}</h3>
+          <button type="button" class="todo-plus" data-action="todo-add" data-id="${esc(category.id)}" aria-label="${esc(category.name)} 할 일 추가" aria-expanded="${viewState.todoCategoryId === category.id}">${icons.plus(16)}</button>
+        </div>${composer}${items}
+      </section>`;
+    }).join("");
+    const completed = tasks.filter((task) => task.done).length;
+    const picking = Boolean(viewState.todoPicker);
+    const choices = picking ? categories.map((category, index) =>
+      `<button type="button"${index === 0 ? ' id="todo-first-category"' : ""} data-action="todo-add" data-id="${esc(category.id)}" style="--todo-color:${esc(category.color)}"><i aria-hidden="true"></i>${esc(category.name)}</button>`,
+    ).join("") : "";
+    const activeTask = tasks.find((task) => task.id === viewState.todoSheet?.id);
+    if (viewState.todoSheet && !activeTask) viewState.todoSheet = null;
+    return `<section class="todo-agenda">
+      <div class="todo-heading">
+        <h2 class="todo-progress">남은 할 일 ${tasks.length - completed}개 · ${completed}/${tasks.length} 완료</h2>
+        <button type="button" id="todo-pick" class="quick-action" data-action="todo-pick" aria-label="할 일 추가" aria-expanded="${picking}" aria-controls="todo-category-picker">${icons.plus(20)}</button>
+      </div>
+      <div id="todo-category-picker" class="todo-picker"${picking ? "" : " hidden"} role="group" aria-label="할 일을 추가할 카테고리">${choices}</div>
+      ${!activeTask && viewState.todoError ? `<p class="form-error" role="alert">${esc(viewState.todoError)}</p>` : ""}${categoryEntry}${groups}
+      <button type="button" class="todo-category-add" data-action="todo-category">${icons.plus(14)} 카테고리 추가</button>
+      ${activeTask ? todoSheet(activeTask, categories) : ""}
+    </section>`;
+  }
+
+  function todoRow(task) {
+    return `<div class="todo-row${task.done ? " done" : ""}">
+      <button type="button" class="todo-check" role="checkbox" aria-checked="${task.done}" aria-label="${esc(task.title)} 완료" data-action="todo-toggle" data-id="${esc(task.id)}">${task.done ? icons.check(14) : ""}</button>
+      <button type="button" id="todo-row-${esc(task.id)}" class="todo-title" data-action="todo-menu" data-id="${esc(task.id)}" aria-haspopup="dialog">${esc(task.title)}${task.deadline ? `<span class="todo-deadline">마감 ${esc(RN.formatShort(task.deadline))}</span>` : ""}</button>
+    </div>`;
+  }
+
+  function todoSheet(task, categories) {
+    const { mode, draft } = viewState.todoSheet;
+    const id = esc(task.id);
+    let actions;
+    if (mode === "edit") {
+      const options = categories.map(({ id, name }) => `<option value="${esc(id)}"${id === draft.categoryId ? " selected" : ""}>${esc(name)}</option>`).join("");
+      actions = `<form class="todo-edit" data-form="todo-edit">
+        <label class="field"><span class="field-label">할 일</span><input id="todo-edit-title" data-todo-field="title" name="title" value="${esc(draft.title)}" maxlength="200" required autofocus></label>
+        <label class="field"><span class="field-label">카테고리</span><select id="todo-edit-category" data-todo-field="categoryId" name="categoryId">${options}</select></label>
+        <div class="todo-dates">
+          <label class="field"><span class="field-label">작업일</span><input id="todo-edit-workdate" type="date" data-todo-field="workDate" name="workDate" value="${esc(draft.workDate)}" required></label>
+          <label class="field"><span class="field-label">마감일</span><input id="todo-edit-deadline" type="date" data-todo-field="deadline" name="deadline" value="${esc(draft.deadline)}"></label>
+        </div>
+        <div class="todo-sheet-footer"><button type="button" class="btn ghost" data-action="todo-menu" data-id="${id}">취소</button><button type="submit" class="btn primary">저장</button></div>
+      </form>`;
+    } else if (mode === "move") {
+      actions = `<form class="todo-edit" data-form="todo-move">
+        <label class="field"><span class="field-label">옮길 날짜</span><input id="todo-move-date" type="date" data-todo-field="workDate" name="workDate" value="${esc(draft.workDate)}" required autofocus></label>
+        <div class="todo-sheet-footer"><button type="button" class="btn ghost" data-action="todo-menu" data-id="${id}">취소</button><button type="submit" class="btn primary">옮기기</button></div>
+      </form>`;
+    } else {
+      actions = `<div class="todo-sheet-actions">
+        <button type="button" class="todo-sheet-command" data-action="todo-edit" data-id="${id}">${icons.pencil(19)} 수정하기</button>
+        <button type="button" class="todo-sheet-command danger-text" data-action="todo-delete" data-id="${id}">${icons.trash(19)} 삭제하기</button>
+        <button type="button" class="todo-sheet-command" data-action="todo-tomorrow" data-id="${id}">${icons.arrow(19)} 내일 하기</button>
+        <button type="button" class="todo-sheet-command" data-action="todo-move" data-id="${id}">${icons.calendar(19)} 다른 날 하기</button>
+      </div>`;
+    }
+    return `<dialog id="todo-sheet" class="todo-sheet" aria-labelledby="todo-sheet-title">
+      <div class="todo-sheet-body">
+        <header class="todo-sheet-head"><h3 id="todo-sheet-title">${esc(task.title)}</h3><button type="button" class="icon-btn" data-action="todo-close" aria-label="메뉴 닫기">${icons.close(20)}</button></header>
+        ${viewState.todoError ? `<p class="form-error" role="alert">${esc(viewState.todoError)}</p>` : ""}${actions}
+      </div>
+    </dialog>`;
   }
 
   function statsPage() {
@@ -601,7 +834,7 @@ https://www.revu.net/campaign/123456`;
         const items = item.campaigns.slice().sort((a, b) => (b.amount ?? 0) - (a.amount ?? 0)).map((campaign) => `<li><a href="#/c/${encodeURIComponent(campaign.id)}"><span class="mi-name">${esc(campaign.business_name)}<span class="muted small">${esc([campaign.platform, campaign.visit_date ? `방문 ${RN.formatShort(campaign.visit_date)}` : null].filter(Boolean).join(" · "))}</span></span>${statusBadge(campaign.status)}<span class="mi-amount${campaign.amount == null ? " muted" : ""}">${campaign.amount == null ? "금액 미입력" : esc(RN.formatWon(campaign.amount))}</span></a></li>`).join("");
         return `<div class="month-row${isOpen ? " open" : ""}"><button type="button" class="month-head" data-action="month-toggle" data-key="${item.key}" aria-expanded="${isOpen ? "true" : "false"}"><span class="month-name">${esc(RN.monthLabel(item.key))}${item.key === current ? '<span class="chip">이번 달</span>' : ""}</span><span class="month-total">${esc(RN.formatWon(item.total))}</span><span class="month-count">${item.campaigns.length}건</span>${icons.down(18)}</button>${isOpen ? `<ul class="month-items">${items}</ul>` : ""}</div>`;
       }).join("")}</div>`;
-    return `<div class="stack">${pageHeader("절약 금액", "체험단으로 아낀 금액 (취소 제외, 방문월 기준)")}<div class="summary-grid"><div class="summary savings"><span class="summary-label">${year}년 누적</span><strong class="summary-value">${esc(RN.formatWon(summary.total))}</strong><span class="summary-foot">캠페인 ${summary.count}건</span></div><div class="summary plain"><span class="summary-label">이번 달</span><strong class="summary-value">${esc(RN.formatWon(months.get(current)?.total ?? 0))}</strong><span class="summary-foot">캠페인 ${months.get(current)?.campaigns.length ?? 0}건</span></div></div><section class="card chart-card"><h2 class="section-title">최근 6개월</h2><div class="bar-chart" role="img" aria-label="최근 월별 절약 금액 막대그래프">${bars}</div></section><section class="section"><h2 class="section-title">월별 내역</h2>${rows}${missingAmount > 0 ? `<p class="muted small pad">제공 금액이 비어 있는 캠페인 ${missingAmount}건은 0원으로 계산돼요.</p>` : ""}</section></div>`;
+    return `<div class="stack">${pageHeader("절약 금액", "체험단으로 아낀 금액 (방문월 기준)")}<div class="summary-grid"><div class="summary savings"><span class="summary-label">${year}년 누적</span><strong class="summary-value">${esc(RN.formatWon(summary.total))}</strong><span class="summary-foot">캠페인 ${summary.count}건</span></div><div class="summary plain"><span class="summary-label">이번 달</span><strong class="summary-value">${esc(RN.formatWon(months.get(current)?.total ?? 0))}</strong><span class="summary-foot">캠페인 ${months.get(current)?.campaigns.length ?? 0}건</span></div></div><section class="card chart-card"><h2 class="section-title">최근 6개월</h2><div class="bar-chart" role="img" aria-label="최근 월별 절약 금액 막대그래프">${bars}</div></section><section class="section"><h2 class="section-title">월별 내역</h2>${rows}${missingAmount > 0 ? `<p class="muted small pad">제공 금액이 비어 있는 캠페인 ${missingAmount}건은 0원으로 계산돼요.</p>` : ""}</section></div>`;
   }
 
   function syncSettings() {
@@ -650,10 +883,10 @@ https://www.revu.net/campaign/123456`;
       return `<div class="stack">${pageHeader("캠페인 상세", "", backButton())}${emptyBox("캠페인을 찾을 수 없어요", '<a href="#/list" class="btn">목록으로</a>')}</div>`;
     }
     const keywords = campaign.keywords.split(/[,\n]/).map((item) => item.trim()).filter(Boolean);
-    const stepIndex = RN.FLOW_STATUSES.indexOf(campaign.status);
+    const stepIndex = CAMPAIGN_STATUSES.indexOf(displayCampaignStatus(campaign.status));
     const visitOpen = RN.needsVisit(campaign.status);
     const reviewOpen = !RN.isReviewDone(campaign.status) && campaign.status !== "취소";
-    const steps = RN.FLOW_STATUSES.map((status, index) => `<li class="${index < stepIndex ? "past" : ""}${index === stepIndex ? " current" : ""}"><button type="button" data-action="flow-status" data-value="${esc(status)}" ${viewState.busy ? "disabled" : ""}><span class="step-dot">${index + 1}</span><span class="step-label">${esc(status)}</span></button></li>`).join("");
+    const steps = CAMPAIGN_STATUSES.map((status, index) => `<li class="${index < stepIndex ? "past" : ""}${index === stepIndex ? " current" : ""}"><button type="button" data-action="flow-status" data-value="${esc(status)}" ${viewState.busy ? "disabled" : ""}><span class="step-dot">${index + 1}</span><span class="step-label">${esc(status)}</span></button></li>`).join("");
     const visitRange = RN.formatRange(campaign.visit_start, campaign.visit_end);
     const timeRange = RN.formatTimeRange(campaign.visit_time_start, campaign.visit_time_end);
     const phoneLink = campaign.phone && RN.isSafeUrl(campaign.phone)
@@ -685,7 +918,7 @@ https://www.revu.net/campaign/123456`;
     const links = (campaign.campaign_url || campaign.review_url)
       ? `<section class="card links">${campaign.campaign_url ? safeLink(campaign.campaign_url, "캠페인 페이지") : ""}${campaign.review_url ? safeLink(campaign.review_url, "작성한 리뷰") : ""}</section>`
       : "";
-    return `<div class="stack">${pageHeader("캠페인 상세", "", `<div class="row gap-sm">${backButton()}<a href="#/c/${encodeURIComponent(campaign.id)}/edit" class="btn small">수정</a></div>`)}<section class="card hero${campaign.status === "취소" ? " cancelled" : ""}"><div class="cc-meta">${campaign.platform ? `<span class="chip platform">${esc(campaign.platform)}</span>` : ""}${campaign.category ? `<span class="cc-category">${esc(campaign.category)}</span>` : ""}${statusBadge(campaign.status)}</div><h2 class="hero-name">${esc(campaign.business_name)}</h2>${campaign.offer ? `<p class="hero-offer">${esc(campaign.offer)}</p>` : ""}${campaign.amount != null ? `<p class="hero-amount">${esc(RN.formatWon(campaign.amount))} 상당</p>` : ""}${campaign.status !== "취소" ? `<div class="hero-toggle">${reviewToggle(campaign, false)}</div>` : ""}</section><section class="card"><h3 class="card-title">진행 상태</h3><ol class="stepper">${steps}</ol><button type="button" class="btn small ghost${campaign.status === "취소" ? "" : " danger-text"}" data-action="cancel-toggle" ${viewState.busy ? "disabled" : ""}>${campaign.status === "취소" ? "취소 되돌리기" : "캠페인 취소로 표시"}</button></section><section class="card info">${rows.join("")}</section>${keywordBlock}${mission}${guide}${links}<button type="button" class="btn ghost danger-text" data-action="delete-campaign" data-id="${esc(campaign.id)}">${icons.trash(16)} 삭제</button></div>`;
+    return `<div class="stack">${pageHeader("캠페인 상세", "", `<div class="row gap-sm">${backButton()}<a href="#/c/${encodeURIComponent(campaign.id)}/edit" class="btn small">수정</a></div>`)}<section class="card hero"><div class="cc-meta">${campaign.platform ? `<span class="chip platform">${esc(campaign.platform)}</span>` : ""}${campaign.category ? `<span class="cc-category">${esc(campaign.category)}</span>` : ""}${statusBadge(campaign.status)}</div><h2 class="hero-name">${esc(campaign.business_name)}</h2>${campaign.offer ? `<p class="hero-offer">${esc(campaign.offer)}</p>` : ""}${campaign.amount != null ? `<p class="hero-amount">${esc(RN.formatWon(campaign.amount))} 상당</p>` : ""}${campaign.status !== "취소" ? `<div class="hero-toggle">${reviewToggle(campaign, false)}</div>` : ""}</section><section class="card"><h3 class="card-title">진행 상태</h3><ol class="stepper">${steps}</ol></section><section class="card info">${rows.join("")}</section>${keywordBlock}${mission}${guide}${links}<button type="button" class="btn ghost danger-text" data-action="delete-campaign" data-id="${esc(campaign.id)}">${icons.trash(16)} 삭제</button></div>`;
   }
 
   function showToast(message, undo) {
@@ -811,7 +1044,6 @@ https://www.revu.net/campaign/123456`;
     const names = parsed.filled.map((key) => FIELD_LABEL[key]).filter(Boolean);
     const missed = failed.length ? ` 이 링크는 읽지 못했습니다: ${failed.join(", ")}.` : "";
     viewState.parseNote = `${names.length}개 항목을 채웠어요: ${names.join(", ")}.${missed} 아래에서 확인 후 저장하세요.`;
-    viewState.pasteOpen = false;
     viewState.message = text;
     render();
   }
@@ -869,7 +1101,144 @@ https://www.revu.net/campaign/123456`;
     }, 1500);
   }
 
+  function resetTodoEditor() {
+    viewState.todoPicker = false;
+    viewState.todoCategoryId = null;
+    viewState.todoDraft = "";
+    viewState.todoSheet = null;
+    viewState.todoCategory = false;
+    viewState.todoCategoryName = "";
+    viewState.todoError = "";
+  }
+
+  function focusTodoRow(id) {
+    (document.getElementById(`todo-row-${id}`) || document.getElementById("todo-pick"))?.focus();
+  }
+
+  function closeTodoSheet() {
+    const id = viewState.todoSheet?.id;
+    viewState.todoSheet = null;
+    viewState.todoError = "";
+    render();
+    if (id) focusTodoRow(id);
+  }
+
+  function rescheduleTodo(id, workDate) {
+    Todo.saveTask({ workDate }, id);
+    resetTodoEditor();
+    showToast(`${RN.formatShort(workDate)}로 옮겼어요.`);
+  }
+
+  function todoAction(action, id) {
+    if (action === "todo-close") return closeTodoSheet();
+    let restoreRow = false;
+    try {
+      if (action === "todo-cancel") {
+        resetTodoEditor();
+      } else if (action === "todo-pick") {
+        const opening = !viewState.todoPicker;
+        resetTodoEditor();
+        viewState.todoPicker = opening;
+      } else if (action === "todo-add" || action === "todo-category") {
+        const alreadyOpen = action === "todo-add" ? viewState.todoCategoryId === id : viewState.todoCategory;
+        resetTodoEditor();
+        if (!alreadyOpen) {
+          if (action === "todo-add") {
+            viewState.todoCategoryId = id;
+            const draft = viewState.dismissedTodoDraft;
+            if (draft?.categoryId === id && draft.date === viewState.selected) {
+              viewState.todoDraft = draft.title;
+              viewState.dismissedTodoDraft = null;
+            }
+          } else viewState.todoCategory = true;
+        }
+      } else {
+        const task = Todo.read().tasks.find((item) => item.id === id && !item.deleted);
+        if (!task) return;
+        if (action === "todo-menu") {
+          resetTodoEditor();
+          viewState.todoSheet = { id, mode: "menu" };
+        } else if (action === "todo-edit") {
+          viewState.todoError = "";
+          viewState.todoSheet = { id, mode: "edit", draft: { ...task } };
+        } else if (action === "todo-move") {
+          viewState.todoError = "";
+          viewState.todoSheet = { id, mode: "move", draft: { workDate: task.workDate } };
+        } else if (action === "todo-tomorrow") {
+          const tomorrow = RN.parseISO(RN.todayISO());
+          tomorrow.setDate(tomorrow.getDate() + 1);
+          rescheduleTodo(id, RN.toISO(tomorrow));
+          scheduleSync();
+          restoreRow = true;
+        } else if (action === "todo-toggle") {
+          Todo.saveTask({ done: !task.done }, id);
+          scheduleSync();
+        } else if (action === "todo-delete") {
+          Todo.deleteTask(id);
+          resetTodoEditor();
+          scheduleSync();
+          restoreRow = true;
+        }
+      }
+      render();
+      const focus = action === "todo-add" && viewState.todoCategoryId ? "todo-title"
+        : action === "todo-category" && viewState.todoCategory ? "todo-category"
+        : action === "todo-pick" ? (viewState.todoPicker ? "todo-first-category" : "todo-pick") : "";
+      if (focus) document.getElementById(focus)?.focus();
+      if (restoreRow) focusTodoRow(id);
+    } catch (error) {
+      viewState.todoError = error instanceof Error ? error.message : "할 일을 변경하지 못했어요.";
+      render();
+    }
+  }
+
+  function submitTodo(form) {
+    const fields = Object.fromEntries(new FormData(form));
+    let focus = false;
+    let restoredId;
+    try {
+      if (form.dataset.form === "todo-create") {
+        const task = Todo.saveTask({ title: fields.title, categoryId: viewState.todoCategoryId, workDate: viewState.selected || state.today });
+        resetTodoEditor();
+        restoredId = task.id;
+      } else if (form.dataset.form === "todo-edit") {
+        if (viewState.todoSheet?.mode !== "edit") return;
+        const task = Todo.saveTask(fields, viewState.todoSheet.id);
+        resetTodoEditor();
+        viewState.selected = task.workDate;
+        viewState.month = RN.monthKey(task.workDate);
+        restoredId = task.id;
+      } else if (form.dataset.form === "todo-move") {
+        if (viewState.todoSheet?.mode !== "move") return;
+        const id = viewState.todoSheet.id;
+        rescheduleTodo(id, fields.workDate);
+        restoredId = id;
+      } else {
+        const category = Todo.addCategory(fields.name);
+        resetTodoEditor();
+        if (parseRoute().name === "todo") {
+          viewState.todoCategoryId = category.id;
+          focus = true;
+        }
+      }
+      viewState.todoError = "";
+      scheduleSync();
+    } catch (error) {
+      viewState.todoError = error instanceof Error ? error.message : "저장하지 못했어요.";
+    }
+    render();
+    if (focus) document.getElementById("todo-title")?.focus();
+    if (restoredId) focusTodoRow(restoredId);
+  }
+
+  function updateTodoDraft(input) {
+    if (input.id === "todo-title") viewState.todoDraft = input.value;
+    if (input.id === "todo-category") viewState.todoCategoryName = input.value;
+    if (input.dataset.todoField && viewState.todoSheet?.draft) viewState.todoSheet.draft[input.dataset.todoField] = input.value;
+  }
+
   function shiftMonth(delta) {
+    resetTodoEditor();
     const current = viewState.month || RN.monthKey(state.today);
     const next = RN.addMonths(current, delta);
     viewState.month = next;
@@ -878,9 +1247,30 @@ https://www.revu.net/campaign/123456`;
   }
 
   document.addEventListener("click", (event) => {
+    if (event.target.id === "todo-sheet") return closeTodoSheet();
     const target = event.target.closest("[data-action]");
-    if (!target) return;
+    if (!target) {
+      if (parseRoute().name === "todo" && viewState.todoCategoryId &&
+          !event.target.closest(".todo-create, a, button, input, select, textarea, label, summary")) {
+        if (viewState.todoDraft) {
+          viewState.dismissedTodoDraft = {
+            categoryId: viewState.todoCategoryId, date: viewState.selected, title: viewState.todoDraft,
+          };
+        }
+        resetTodoEditor();
+        render();
+      }
+      return;
+    }
     const action = target.dataset.action;
+    if (action === "backup-export") {
+      downloadBackup();
+      return;
+    }
+    if (Todo && action.startsWith("todo-")) {
+      todoAction(action, target.dataset.id);
+      return;
+    }
     if (action === "reload") {
       currentKey = null;
       boot();
@@ -926,7 +1316,7 @@ https://www.revu.net/campaign/123456`;
     }
     if (action === "back") {
       if (history.length > 1) history.back();
-      else replaceHash("#/");
+      else replaceHash("#/blog");
       return;
     }
     if (action === "undo-toast") {
@@ -947,26 +1337,8 @@ https://www.revu.net/campaign/123456`;
       if (campaign) setReviewDone(campaign, !RN.isReviewDone(campaign.status));
       return;
     }
-    if (action === "toggle-paste") {
-      viewState.pasteOpen = !viewState.pasteOpen;
-      render();
-      return;
-    }
     if (action === "parse") {
       applyParse(viewState.message);
-      return;
-    }
-    if (action === "sample") {
-      applyParse(SAMPLE);
-      return;
-    }
-    if (action === "clipboard") {
-      navigator.clipboard.readText().then((text) => {
-        if (text) applyParse(text);
-      }).catch(() => {
-        viewState.parseNote = "클립보드에 접근할 수 없어요. 입력칸에 길게 눌러 붙여넣어 주세요.";
-        render();
-      });
       return;
     }
     if (action === "set-platform" || action === "set-category" || action === "set-status") {
@@ -985,13 +1357,8 @@ https://www.revu.net/campaign/123456`;
     }
     if (action === "cal-prev") return shiftMonth(-1);
     if (action === "cal-next") return shiftMonth(1);
-    if (action === "cal-today") {
-      viewState.month = RN.monthKey(state.today);
-      viewState.selected = state.today;
-      render();
-      return;
-    }
     if (action === "cal-day") {
+      if (viewState.selected !== target.dataset.date) resetTodoEditor();
       viewState.selected = target.dataset.date;
       render();
       return;
@@ -1030,11 +1397,6 @@ https://www.revu.net/campaign/123456`;
       if (campaign) updateStatus(campaign.id, target.dataset.value);
       return;
     }
-    if (action === "cancel-toggle") {
-      const campaign = findCampaign(parseRoute().id);
-      if (campaign) updateStatus(campaign.id, campaign.status === "취소" ? "당첨" : "취소");
-      return;
-    }
     if (action === "copy-keywords") {
       const campaign = findCampaign(parseRoute().id);
       if (!campaign) return;
@@ -1067,9 +1429,16 @@ https://www.revu.net/campaign/123456`;
     }
   });
 
+  document.addEventListener("cancel", (event) => {
+    if (event.target.id !== "todo-sheet") return;
+    event.preventDefault();
+    closeTodoSheet();
+  }, true);
+
   document.addEventListener("input", (event) => {
     const el = event.target;
     if (!(el instanceof HTMLElement)) return;
+    updateTodoDraft(el);
     if (el.id === "paste-box") {
       viewState.message = el.value;
       const button = document.getElementById("parse-btn");
@@ -1097,6 +1466,11 @@ https://www.revu.net/campaign/123456`;
   document.addEventListener("change", (event) => {
     const el = event.target;
     if (!(el instanceof HTMLElement)) return;
+    if (el.id === "backup-file") {
+      if (el.files[0]) void restoreBackup(el.files[0]);
+      return;
+    }
+    updateTodoDraft(el);
     if (el.id === "filter-platform") {
       viewState.platform = el.value;
       render();
@@ -1113,6 +1487,13 @@ https://www.revu.net/campaign/123456`;
   document.addEventListener("submit", (event) => {
     const form = event.target;
     if (!(form instanceof HTMLFormElement)) return;
+    const route = parseRoute();
+    if (Todo && form.dataset.form?.startsWith("todo-") &&
+      (route.name === "todo" || (route.name === "todo-settings" && form.dataset.form === "todo-category"))) {
+      event.preventDefault();
+      submitTodo(form);
+      return;
+    }
     if (form.dataset.form === "sync-join") {
       event.preventDefault();
       const code = viewState.syncCode.trim();
@@ -1141,7 +1522,7 @@ https://www.revu.net/campaign/123456`;
     }
   }
 
-  function refreshSyncedData() {
+  function refreshSyncedData(todoChanged = false) {
     const next = RN.loadLocal();
     const connectionChanged = state.sync?.code !== next.sync?.code;
     const dataChanged = JSON.stringify(state.campaigns) !== JSON.stringify(next.campaigns)
@@ -1157,7 +1538,7 @@ https://www.revu.net/campaign/123456`;
     if (dataChanged && route.name === "edit" && viewState.missing && findCampaign(route.id)) {
       viewState = freshView(route);
       render();
-    } else if ((dataChanged || connectionChanged) && route.name !== "edit" && route.name !== "new") {
+    } else if ((dataChanged || connectionChanged || (todoChanged && (route.name === "todo" || route.name === "todo-settings"))) && route.name !== "edit" && route.name !== "new") {
       render();
     }
   }
@@ -1177,9 +1558,10 @@ https://www.revu.net/campaign/123456`;
     state.syncBusy = true;
     paintSyncStatus();
     try {
-      await Sync.sync();
-      state.syncStatus = "동기화 완료";
-      refreshSyncedData();
+      const [campaignResult, todoResult] = await Promise.allSettled([Sync.sync(), Sync.syncTodos?.()]);
+      state.syncStatus = campaignResult.status === "fulfilled" && todoResult.status === "fulfilled"
+        ? "동기화 완료" : "동기화 대기 중. 연결이 되면 다시 시도해요.";
+      refreshSyncedData(todoResult.status === "fulfilled" && todoResult.value);
     } catch {
       state.syncStatus = "동기화 대기 중. 연결이 되면 다시 시도해요.";
     } finally {
@@ -1222,13 +1604,20 @@ https://www.revu.net/campaign/123456`;
       if (!document.hidden) scheduleSync();
     });
     window.addEventListener("storage", (event) => {
-      if (event.key !== Sync.storageKey) return;
-      refreshSyncedData();
+      const todoChanged = event.key === Todo?.storageKey;
+      if (event.key !== Sync.storageKey && !todoChanged) return;
+      refreshSyncedData(todoChanged);
       scheduleSync();
     });
     setInterval(() => {
       if (!document.hidden) void runSync();
     }, Sync.pollMilliseconds);
+  }
+  if (Todo && !Sync) {
+    window.addEventListener("storage", (event) => {
+      const { name } = parseRoute();
+      if (event.key === Todo.storageKey && (name === "todo" || name === "todo-settings")) render();
+    });
   }
   boot();
   render();

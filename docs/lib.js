@@ -359,6 +359,26 @@ function ensurePlatform(list, name) {
 function loadLocal() {
     return read();
 }
+function restoreLocalBackup(campaigns, platforms) {
+    const restored = campaigns.map(asCampaign);
+    if (restored.some((campaign) => campaign === null))
+        throw new Error("체험단 기록이 올바르지 않은 백업이에요.");
+    const importedPlatforms = parsePlatforms({ platforms });
+    const data = read();
+    const existing = new Map(data.campaigns.map((campaign) => [campaign.id, campaign]));
+    for (const campaign of restored) {
+        if (!existing.has(campaign.id))
+            existing.set(campaign.id, campaign);
+    }
+    if (existing.size > MAX_CAMPAIGNS)
+        throw new Error("저장할 수 있는 캠페인 수를 초과했습니다");
+    const defaultPlatforms = data.platforms.join("\n") === DEFAULT_PLATFORMS.join("\n");
+    const nextPlatforms = defaultPlatforms ? importedPlatforms
+        : parsePlatforms({ platforms: [...new Set(data.platforms.concat(importedPlatforms))] });
+    const added = existing.size - data.campaigns.length;
+    write({ ...data, campaigns: [...existing.values()], platforms: nextPlatforms });
+    return added;
+}
 function createLocal(input) {
     const data = read();
     if (data.campaigns.length >= MAX_CAMPAIGNS)
@@ -1900,6 +1920,7 @@ root.RN = {
   parseCampaign: parseCampaign,
   parsePlatforms: parsePlatforms,
   loadLocal: loadLocal,
+  restoreLocalBackup: restoreLocalBackup,
   createLocal: createLocal,
   updateLocal: updateLocal,
   removeLocal: removeLocal,

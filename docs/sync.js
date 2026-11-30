@@ -24,9 +24,9 @@
     return Uint8Array.from(atob(text.replace(/-/g, "+").replace(/_/g, "/")), (char) => char.charCodeAt(0));
   }
 
-  async function credentials(code) {
+  async function credentials(code, namespace = "review-notes/v1") {
     if (!codePattern.test(code)) throw new Error("연결 코드를 다시 확인해 주세요.");
-    const derive = (purpose) => crypto.subtle.digest("SHA-256", encoder.encode("review-notes/v1/" + purpose + "/" + code));
+    const derive = (purpose) => crypto.subtle.digest("SHA-256", encoder.encode(namespace + "/" + purpose + "/" + code));
     const [access, secret] = await Promise.all([derive("access"), derive("encryption")]);
     const accessKey = Array.from(new Uint8Array(access), (byte) => byte.toString(16).padStart(2, "0")).join("");
     const encryptionKey = await crypto.subtle.importKey("raw", secret, "AES-GCM", false, ["encrypt", "decrypt"]);
@@ -36,7 +36,7 @@
   async function encrypt(data, { encryptionKey }) {
     const iv = crypto.getRandomValues(new Uint8Array(12));
     const encrypted = new Uint8Array(await crypto.subtle.encrypt(
-      { name: "AES-GCM", iv }, encryptionKey, encoder.encode(JSON.stringify(contents(data))),
+      { name: "AES-GCM", iv }, encryptionKey, encoder.encode(JSON.stringify(data)),
     ));
     const packed = new Uint8Array(iv.length + encrypted.length);
     packed.set(iv);
@@ -46,12 +46,16 @@
     return payload;
   }
 
-  async function decrypt(payload, { encryptionKey }) {
+  async function unpack(payload, { encryptionKey }) {
     const packed = decode(payload);
     const clear = await crypto.subtle.decrypt(
       { name: "AES-GCM", iv: packed.subarray(0, 12) }, encryptionKey, packed.subarray(12),
     );
-    const data = JSON.parse(decoder.decode(clear));
+    return JSON.parse(decoder.decode(clear));
+  }
+
+  async function decrypt(payload, keys) {
+    const data = await unpack(payload, keys);
     if (!Array.isArray(data.campaigns) || data.campaigns.length > 5000) throw new Error("동기화 데이터를 확인해 주세요.");
     const ids = new Set();
     const campaigns = data.campaigns.map((row) => {
@@ -213,5 +217,44 @@
     commit(RN.loadLocal(), undefined);
   }
 
-  window.ReviewNotesSync = { connect, sync, disconnect, storageKey, pollMilliseconds };
+  async function syncTodos() {
+    const Todo = window.ReviewNotesTodo;
+    const code = RN.loadLocal().sync?.code;
+    if (!Todo || !code) return false;
+    const keys = await credentials(code, "review-notes/todos/v1");
+    const initial = Todo.read();
+    const revision = initial.sync?.key === keys.accessKey ? initial.sync.revision : 0;
+    let response = await request(keys, revision);
+
+    for (let attempt = 0; attempt < 4; attempt++) {
+      const before = Todo.read();
+      if (RN.loadLocal().sync?.code !== code) return false;
+      const tracking = before.sync?.key === keys.accessKey ? before.sync : null;
+      const remoteRevision = response?.revision ?? 0;
+      if (tracking && tracking.revision > remoteRevision) return false;
+      const cloud = response?.snapshot ? Todo.normalize(await unpack(response.snapshot, keys)) : null;
+      const local = Todo.snapshot(before);
+      const agreed = cloud ? Todo.merge(local, cloud) : local;
+      if (!remoteRevision && agreed.tasks.length === 0 && agreed.categories.length === 0) return false;
+      const save = cloud ? !equal(cloud, agreed) : !tracking || tracking.pending;
+      let savedRevision = remoteRevision;
+      if (save) {
+        response = await request(keys, remoteRevision, await encrypt(agreed, keys));
+        if (!response?.saved) continue;
+        savedRevision = response.revision;
+      } else if (!cloud) {
+        return false;
+      }
+
+      const latest = Todo.read();
+      if (RN.loadLocal().sync?.code !== code) return false;
+      if (latest.sync?.key === keys.accessKey && latest.sync.revision > savedRevision) return false;
+      const next = Todo.merge(latest, agreed);
+      Todo.write({ ...next, sync: { key: keys.accessKey, revision: savedRevision, pending: !equal(next, agreed) } });
+      return !equal(Todo.snapshot(latest), next);
+    }
+    throw new Error("할 일 동기화가 지연되고 있어요.");
+  }
+
+  window.ReviewNotesSync = { connect, sync, syncTodos, disconnect, storageKey, pollMilliseconds };
 })();
