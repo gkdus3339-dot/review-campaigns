@@ -839,12 +839,8 @@ input[type="time"] {
   border-radius: 50%;
   align-self: center;
 }
-.cal-cell.selected .cal-num,
 .cal-cell.today .cal-num {
   background: var(--text);
-  color: var(--calendar-weekend, var(--card));
-}
-.cal-cell.today .cal-num {
   color: var(--card);
 }
 .cal-events {
