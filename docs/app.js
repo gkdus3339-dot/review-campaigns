@@ -76,6 +76,8 @@
   let syncTimer;
   let syncPending = false;
   let backupStatus = "";
+  let todoKeyboard = false;
+  let todoDrag = null;
 
   function esc(value) {
     return String(value ?? "").replace(/[&<>"']/g, (ch) => ({
@@ -215,10 +217,12 @@
   }
 
   function render() {
+    clearTodoDrag();
     const routeKey = location.hash || "#/";
     const routeChanged = routeKey !== currentKey;
     const active = document.activeElement;
-    const focusId = !routeChanged && active && active.id ? active.id : "";
+    const restoreFocus = !routeChanged && active?.id && (todoKeyboard || !active.classList?.contains("todo-title"));
+    const focusId = restoreFocus ? active.id : "";
     const selection = !routeChanged && focusId && active && "selectionStart" in active
       ? [active.selectionStart, active.selectionEnd]
       : null;
@@ -345,7 +349,7 @@
     return `<button type="button" role="switch" aria-checked="${done ? "true" : "false"}" aria-label="${esc(campaign.business_name)} 리뷰 작성 완료" class="review-toggle${done ? " on" : ""}${compact ? " compact" : ""}" data-action="review" data-id="${esc(campaign.id)}"><span class="box">${done ? icons.check(14) : ""}</span><span class="txt">리뷰 완료</span></button>`;
   }
 
-  function campaignCard(campaign, today, events = RN.upcomingEvents([campaign], today)) {
+  function campaignCard(campaign, today, { events = RN.upcomingEvents([campaign], today) } = {}) {
     const eventHtml = events.length
       ? events.map((event) => {
         const status = event.done
@@ -359,11 +363,11 @@
     const offerHtml = (campaign.offer || campaign.amount != null)
       ? `<p class="cc-offer">${campaign.offer ? `<span class="ellipsis">${esc(campaign.offer.split("\n")[0])}</span>` : ""}${campaign.amount != null ? `<span class="cc-amount">${esc(RN.formatWon(campaign.amount))}</span>` : ""}</p>`
       : "";
-    const metadata = [campaign.platform, campaign.category].filter(Boolean).join(" · ");
-    return `<div class="campaign-card">
+    const metadata = `${campaign.platform ? `<span class="cc-platform">${esc(campaign.platform)}</span>` : ""}${campaign.category ? `<span class="cc-category">${esc(campaign.category)}</span>` : ""}`;
+    return `<div class="campaign-card campaign-card--panel">
       <a class="cc-main" href="#/c/${encodeURIComponent(campaign.id)}">
-        <div class="cc-meta">${metadata ? `<span class="cc-category">${esc(metadata)}</span>` : ""}${statusBadge(campaign.status)}</div>
-        <p class="cc-name">${esc(campaign.business_name)}</p>${offerHtml}${eventHtml}
+        <div class="cc-meta">${metadata}${statusBadge(campaign.status)}</div>
+        <p class="cc-name">${esc(campaign.business_name)}</p>${eventHtml}${offerHtml}
       </a>${reviewToggle(campaign, true)}
     </div>`;
   }
@@ -387,11 +391,11 @@
       body = emptyBox("아직 등록된 체험단이 없어요");
     } else {
       if (overdue.length) {
-        body += `<section class="section"><h2 class="section-title danger">기한 지남 <span class="count">${overdue.length}</span></h2><div class="stack-sm">${overdue.map(({ campaign, events }) => campaignCard(campaign, today, events)).join("")}</div></section>`;
+        body += `<section class="section"><h2 class="section-title danger">기한 지남 <span class="count">${overdue.length}</span></h2><div class="stack-sm campaign-card-stack">${overdue.map(({ campaign, events }) => campaignCard(campaign, today, { events })).join("")}</div></section>`;
       }
-      body += `<section class="section"><h2 class="section-title">다가오는 일정 <span class="count">${soon.length}</span></h2>${soon.length === 0 ? '<p class="muted pad">앞으로 30일 안에 예정된 방문이나 마감이 없어요.</p>' : `<div class="stack-sm">${soon.map(({ campaign, events }) => campaignCard(campaign, today, events)).join("")}</div>`}${later > 0 ? `<a href="#/calendar" class="more-link">이후 체험단 ${later}건 캘린더에서 보기 →</a>` : ""}</section>`;
+      body += `<section class="section"><h2 class="section-title">다가오는 일정 <span class="count">${soon.length}</span></h2>${soon.length === 0 ? '<p class="muted pad">앞으로 30일 안에 예정된 방문이나 마감이 없어요.</p>' : `<div class="stack-sm campaign-card-stack">${soon.map(({ campaign, events }) => campaignCard(campaign, today, { events })).join("")}</div>`}${later > 0 ? `<a href="#/calendar" class="more-link">이후 체험단 ${later}건 캘린더에서 보기 →</a>` : ""}</section>`;
       if (undated.length) {
-        body += `<section class="section"><h2 class="section-title">날짜 미정 · 리뷰 미작성 <span class="count">${undated.length}</span></h2><div class="stack-sm">${undated.map((campaign) => campaignCard(campaign, today)).join("")}</div></section>`;
+        body += `<section class="section"><h2 class="section-title">날짜 미정 · 리뷰 미작성 <span class="count">${undated.length}</span></h2><div class="stack-sm campaign-card-stack">${undated.map((campaign) => campaignCard(campaign, today)).join("")}</div></section>`;
       }
       body += `<p class="muted small center">오늘 ${esc(RN.formatShort(today))} 기준 · 방문일과 리뷰 마감일이 가까운 순서</p>`;
     }
@@ -562,8 +566,8 @@
     const options = names.map((name) => `<option value="${esc(name)}"${viewState.platform === name ? " selected" : ""}>${esc(name)}</option>`).join("");
     const list = filtered.length === 0
       ? emptyBox(state.campaigns.length ? "조건에 맞는 캠페인이 없어요" : "아직 등록된 캠페인이 없어요")
-      : `<div class="stack-sm">${filtered.map((campaign) => campaignCard(campaign, today)).join("")}</div>`;
-    return `<div class="stack">${pageHeader("캠페인 목록", `전체 ${state.campaigns.length}건`)}<div class="search">${icons.search(18)}<input id="search-q" type="search" placeholder="업체명, 지역, 키워드 검색" value="${esc(viewState.query)}" aria-label="검색"></div><div class="chips scroll" role="group" aria-label="상태 필터">${chipHtml}</div><div class="row gap"><select id="filter-platform" class="select" aria-label="체험단"><option value="">모든 체험단</option>${options}</select><select id="filter-sort" class="select" aria-label="정렬"><option value="urgent"${viewState.sort === "urgent" ? " selected" : ""}>급한 순</option><option value="recent"${viewState.sort === "recent" ? " selected" : ""}>최근 등록순</option></select></div>${list}</div>`;
+      : `<div class="stack-sm campaign-card-stack">${filtered.map((campaign) => campaignCard(campaign, today)).join("")}</div>`;
+    return `<div class="stack campaign-list">${pageHeader("캠페인 목록", `전체 ${state.campaigns.length}건`)}<div class="search">${icons.search(18)}<input id="search-q" type="search" placeholder="업체명, 지역, 키워드 검색" value="${esc(viewState.query)}" aria-label="검색"></div><div class="chips scroll" role="group" aria-label="상태 필터">${chipHtml}</div><div class="row gap"><select id="filter-platform" class="select" aria-label="체험단"><option value="">모든 체험단</option>${options}</select><select id="filter-sort" class="select" aria-label="정렬"><option value="urgent"${viewState.sort === "urgent" ? " selected" : ""}>급한 순</option><option value="recent"${viewState.sort === "recent" ? " selected" : ""}>최근 등록순</option></select></div>${list}</div>`;
   }
 
   function calendarPage(todoMode = false) {
@@ -628,9 +632,9 @@
     );
     let agenda;
     if (dayAgenda.length === 0) {
-      agenda = `<p class="muted pad">이 날의 체험단 일정은 없어요.</p>${monthAgenda.length ? `<h2 class="section-title">${Number(current.slice(5))}월 남은 일정 <span class="count">${monthAgenda.length}</span></h2><div class="stack-sm">${monthAgenda.map(({ campaign, events }) => campaignCard(campaign, today, events)).join("")}</div>` : ""}`;
+      agenda = `<p class="muted pad">이 날의 체험단 일정은 없어요.</p>${monthAgenda.length ? `<h2 class="section-title">${Number(current.slice(5))}월 남은 일정 <span class="count">${monthAgenda.length}</span></h2><div class="stack-sm campaign-card-stack">${monthAgenda.map(({ campaign, events }) => campaignCard(campaign, today, { events })).join("")}</div>` : ""}`;
     } else {
-      agenda = `<div class="stack-sm">${dayAgenda.map(({ campaign, events }) => campaignCard(campaign, today, events)).join("")}</div>`;
+      agenda = `<div class="stack-sm campaign-card-stack">${dayAgenda.map(({ campaign, events }) => campaignCard(campaign, today, { events })).join("")}</div>`;
     }
     return `<div class="stack workspace-page">${pageHeader("체험단 캘린더", `방문 ${visits}건 · 리뷰 마감 ${deadlines}건`)}<div>${calendar}${legend}</div><section class="section"><h2 class="section-title">${esc(RN.formatShort(day))}<span class="count">${dayAgenda.length}</span></h2>${agenda}</section></div>`;
   }
@@ -740,9 +744,11 @@
           <span class="todo-create-marker" aria-hidden="true"></span>
           <input id="todo-title" name="title" aria-label="${esc(category.name)} 할 일 입력" placeholder="할 일 입력" value="${esc(viewState.todoDraft)}" maxlength="200" enterkeyhint="done" required>
         </form>` : "";
-      const items = tasks.filter((task) => task.categoryId === category.id)
-        .sort((a, b) => Number(a.done) - Number(b.done) || a.createdAt - b.createdAt || a.id.localeCompare(b.id))
-        .map(todoRow).join("");
+      const categoryTasks = tasks.filter((task) => task.categoryId === category.id);
+      const items = [false, true].map((done) => {
+        const ordered = categoryTasks.filter((task) => task.done === done).sort(Todo.compareTaskOrder);
+        return ordered.length ? `<div class="todo-order-group">${ordered.map((task) => todoRow(task, ordered.length > 1)).join("")}</div>` : "";
+      }).join("");
       return `<section class="todo-group" style="--todo-color:${esc(category.color)}">
         <div class="todo-category"><h3><i aria-hidden="true"></i>${esc(category.name)}</h3>
           <button type="button" class="todo-plus" data-action="todo-add" data-id="${esc(category.id)}" aria-label="${esc(category.name)} 할 일 추가" aria-expanded="${viewState.todoCategoryId === category.id}">${icons.plus(16)}</button>
@@ -750,28 +756,21 @@
       </section>`;
     }).join("");
     const completed = tasks.filter((task) => task.done).length;
-    const picking = Boolean(viewState.todoPicker);
-    const choices = picking ? categories.map((category, index) =>
-      `<button type="button"${index === 0 ? ' id="todo-first-category"' : ""} data-action="todo-add" data-id="${esc(category.id)}" style="--todo-color:${esc(category.color)}"><i aria-hidden="true"></i>${esc(category.name)}</button>`,
-    ).join("") : "";
     const activeTask = tasks.find((task) => task.id === viewState.todoSheet?.id);
     if (viewState.todoSheet && !activeTask) viewState.todoSheet = null;
     return `<section class="todo-agenda">
-      <div class="todo-heading">
-        <h2 class="todo-progress">남은 할 일 ${tasks.length - completed}개 · ${completed}/${tasks.length} 완료</h2>
-        <button type="button" id="todo-pick" class="quick-action" data-action="todo-pick" aria-label="할 일 추가" aria-expanded="${picking}" aria-controls="todo-category-picker">${icons.plus(20)}</button>
-      </div>
-      <div id="todo-category-picker" class="todo-picker"${picking ? "" : " hidden"} role="group" aria-label="할 일을 추가할 카테고리">${choices}</div>
+      <h2 class="todo-progress">남은 할 일 ${tasks.length - completed}개 · ${completed}/${tasks.length} 완료</h2>
       ${!activeTask && viewState.todoError ? `<p class="form-error" role="alert">${esc(viewState.todoError)}</p>` : ""}${categoryEntry}${groups}
-      <button type="button" class="todo-category-add" data-action="todo-category">${icons.plus(14)} 카테고리 추가</button>
+      <button type="button" id="todo-category-add" class="todo-category-add" data-action="todo-category">${icons.plus(14)} 카테고리 추가</button>
       ${activeTask ? todoSheet(activeTask, categories) : ""}
     </section>`;
   }
 
-  function todoRow(task) {
-    return `<div class="todo-row${task.done ? " done" : ""}">
+  function todoRow(task, reorderable) {
+    return `<div class="todo-row${task.done ? " done" : ""}" data-todo-id="${esc(task.id)}">
       <button type="button" class="todo-check" role="checkbox" aria-checked="${task.done}" aria-label="${esc(task.title)} 완료" data-action="todo-toggle" data-id="${esc(task.id)}">${task.done ? icons.check(14) : ""}</button>
       <button type="button" id="todo-row-${esc(task.id)}" class="todo-title" data-action="todo-menu" data-id="${esc(task.id)}" aria-haspopup="dialog">${esc(task.title)}${task.deadline ? `<span class="todo-deadline">마감 ${esc(RN.formatShort(task.deadline))}</span>` : ""}</button>
+      ${reorderable ? `<button type="button" class="todo-grip" id="todo-grip-${esc(task.id)}" data-action="todo-reorder" aria-label="${esc(task.title)} 순서 변경 (위·아래 방향키)">${icon(16, '<path d="M9 5h.01M15 5h.01M9 12h.01M15 12h.01M9 19h.01M15 19h.01"/>', 3)}</button>` : ""}
     </div>`;
   }
 
@@ -1102,7 +1101,6 @@
   }
 
   function resetTodoEditor() {
-    viewState.todoPicker = false;
     viewState.todoCategoryId = null;
     viewState.todoDraft = "";
     viewState.todoSheet = null;
@@ -1112,7 +1110,9 @@
   }
 
   function focusTodoRow(id) {
-    (document.getElementById(`todo-row-${id}`) || document.getElementById("todo-pick"))?.focus();
+    if (todoKeyboard) {
+      (document.getElementById(`todo-row-${id}`) || document.getElementById("todo-category-add"))?.focus({ preventScroll: true });
+    }
   }
 
   function closeTodoSheet() {
@@ -1123,6 +1123,87 @@
     if (id) focusTodoRow(id);
   }
 
+  function clearTodoDrag() {
+    if (!todoDrag) return;
+    const { row, target, handle, pointerId } = todoDrag;
+    todoDrag = null;
+    row.removeAttribute("data-dragging");
+    target?.removeAttribute("data-drop-side");
+    if (handle.hasPointerCapture(pointerId)) handle.releasePointerCapture(pointerId);
+  }
+
+  function updateTodoDrag(event) {
+    const drag = todoDrag;
+    if (drag?.pointerId !== event.pointerId) return;
+    if (!drag.started) {
+      if (Math.hypot(event.clientX - drag.x, event.clientY - drag.y) < 5) return;
+      drag.started = true;
+      drag.row.setAttribute("data-dragging", "");
+    }
+    const target = document.elementFromPoint(event.clientX, event.clientY)?.closest("[data-todo-id]");
+    drag.target?.removeAttribute("data-drop-side");
+    drag.target = target && target !== drag.row && target.parentElement === drag.row.parentElement ? target : null;
+    if (!drag.target) return;
+    const bounds = drag.target.getBoundingClientRect();
+    drag.after = event.clientY > bounds.top + bounds.height / 2;
+    drag.target.setAttribute("data-drop-side", drag.after ? "after" : "before");
+  }
+
+  function reorderTodoRow(row, target, after) {
+    const id = row.dataset.todoId;
+    try {
+      if (!Todo.reorderTask(id, target.dataset.todoId, after)) return;
+      scheduleSync();
+      render();
+      if (todoKeyboard) {
+        document.getElementById(`todo-grip-${id}`)?.focus({ preventScroll: true });
+        showToast("할 일 순서를 바꿨어요.");
+      }
+    } catch (error) {
+      showToast(error instanceof Error ? error.message : "할 일 순서를 바꾸지 못했어요.");
+    }
+  }
+
+  document.addEventListener("pointerdown", (event) => {
+    todoKeyboard = false;
+    if (!event.isPrimary || event.button !== 0 || todoDrag) return;
+    const handle = event.target.closest(".todo-grip");
+    if (!handle) return;
+    const row = handle.closest("[data-todo-id]");
+    todoDrag = { handle, row, pointerId: event.pointerId, x: event.clientX, y: event.clientY };
+    handle.setPointerCapture(event.pointerId);
+    event.preventDefault();
+  });
+  document.addEventListener("pointermove", updateTodoDrag);
+  document.addEventListener("pointerup", (event) => {
+    if (todoDrag?.pointerId !== event.pointerId) return;
+    updateTodoDrag(event);
+    const { row, target, after } = todoDrag;
+    clearTodoDrag();
+    if (target) reorderTodoRow(row, target, after);
+  });
+  for (const type of ["pointercancel", "lostpointercapture"]) {
+    document.addEventListener(type, (event) => {
+      if (todoDrag?.pointerId === event.pointerId) clearTodoDrag();
+    });
+  }
+  document.addEventListener("keydown", (event) => {
+    todoKeyboard = true;
+    if (todoDrag && event.key === "Escape") {
+      event.preventDefault();
+      clearTodoDrag();
+      return;
+    }
+    if (event.key !== "ArrowUp" && event.key !== "ArrowDown") return;
+    const handle = event.target.closest(".todo-grip");
+    if (!handle) return;
+    event.preventDefault();
+    const row = handle.closest("[data-todo-id]");
+    const down = event.key === "ArrowDown";
+    const target = down ? row.nextElementSibling : row.previousElementSibling;
+    if (target) reorderTodoRow(row, target, down);
+  });
+
   function rescheduleTodo(id, workDate) {
     Todo.saveTask({ workDate }, id);
     resetTodoEditor();
@@ -1131,14 +1212,11 @@
 
   function todoAction(action, id) {
     if (action === "todo-close") return closeTodoSheet();
+    if (action === "todo-reorder") return;
     let restoreRow = false;
     try {
       if (action === "todo-cancel") {
         resetTodoEditor();
-      } else if (action === "todo-pick") {
-        const opening = !viewState.todoPicker;
-        resetTodoEditor();
-        viewState.todoPicker = opening;
       } else if (action === "todo-add" || action === "todo-category") {
         const alreadyOpen = action === "todo-add" ? viewState.todoCategoryId === id : viewState.todoCategory;
         resetTodoEditor();
@@ -1182,8 +1260,7 @@
       }
       render();
       const focus = action === "todo-add" && viewState.todoCategoryId ? "todo-title"
-        : action === "todo-category" && viewState.todoCategory ? "todo-category"
-        : action === "todo-pick" ? (viewState.todoPicker ? "todo-first-category" : "todo-pick") : "";
+        : action === "todo-category" && viewState.todoCategory ? "todo-category" : "";
       if (focus) document.getElementById(focus)?.focus();
       if (restoreRow) focusTodoRow(id);
     } catch (error) {

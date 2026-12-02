@@ -53,6 +53,22 @@
     return defaults.concat(data.categories.slice().sort((a, b) => a.updatedAt - b.updatedAt));
   }
 
+  function sameTaskGroup(a, b) {
+    return a && b && !a.deleted && !b.deleted && a.workDate === b.workDate
+      && a.categoryId === b.categoryId && a.done === b.done;
+  }
+
+  function taskOrder(task) {
+    const order = task.order;
+    return Number.isSafeInteger(order?.rank) && order.rank >= 0 && Number.isSafeInteger(order.updatedAt) ? order : undefined;
+  }
+
+  function compareTaskOrder(a, b) {
+    const aRank = taskOrder(a)?.rank ?? Number.MAX_SAFE_INTEGER;
+    const bRank = taskOrder(b)?.rank ?? Number.MAX_SAFE_INTEGER;
+    return aRank - bRank || a.createdAt - b.createdAt || a.id.localeCompare(b.id);
+  }
+
   function addCategory(name) {
     const data = read();
     const value = String(name ?? "").trim();
@@ -86,8 +102,31 @@
       createdAt: previous?.createdAt ?? Date.now(),
       updatedAt: Math.max(Date.now(), (previous?.updatedAt ?? 0) + 1),
     };
+    if (sameTaskGroup(previous, task) && taskOrder(previous)) task.order = previous.order;
     write({ ...data, tasks: patch(data.tasks, task), sync: { ...data.sync, pending: true } });
     return task;
+  }
+
+  function reorderTask(sourceId, targetId, after) {
+    const data = read();
+    const source = data.tasks.find((task) => task.id === sourceId);
+    const target = data.tasks.find((task) => task.id === targetId);
+    if (sourceId === targetId || !sameTaskGroup(source, target)) return false;
+
+    const group = data.tasks.filter((task) => sameTaskGroup(task, source)).sort(compareTaskOrder);
+    const from = group.indexOf(source);
+    group.splice(from, 1);
+    const to = group.indexOf(target) + Number(after);
+    if (from === to) return false;
+    group.splice(to, 0, source);
+
+    const updatedAt = group.reduce((latest, task) => Math.max(latest, (taskOrder(task)?.updatedAt ?? 0) + 1), Date.now());
+    const ranks = new Map(group.map((task, rank) => [task.id, rank]));
+    const tasks = data.tasks.map((task) => ranks.has(task.id)
+      ? { ...task, order: { rank: ranks.get(task.id), updatedAt } }
+      : task);
+    write({ ...data, tasks, sync: { ...data.sync, pending: true } });
+    return true;
   }
 
   function deleteTask(taskId) {
@@ -98,26 +137,35 @@
     write({ ...data, tasks: patch(data.tasks, deleted), sync: { ...data.sync, pending: true } });
   }
 
-  function mergeRecords(local, remote) {
+  function mergeRecords(local, remote, mergeOrder = false) {
     const records = new Map();
     for (const row of local.concat(remote)) {
       const existing = records.get(row.id);
-      if (!existing || row.updatedAt > existing.updatedAt
-        || (row.updatedAt === existing.updatedAt && JSON.stringify(row) > JSON.stringify(existing))) {
+      if (!existing) {
         records.set(row.id, row);
+        continue;
       }
+      const rowWins = row.updatedAt > existing.updatedAt
+        || (row.updatedAt === existing.updatedAt && JSON.stringify(row) > JSON.stringify(existing));
+      const winner = rowWins ? row : existing;
+      const other = rowWins ? existing : row;
+      const order = mergeOrder && sameTaskGroup(winner, other) ? taskOrder(other) : undefined;
+      const winningOrder = mergeOrder ? taskOrder(winner) : undefined;
+      const useOtherOrder = order && (!winningOrder || order.updatedAt > winningOrder.updatedAt
+        || (order.updatedAt === winningOrder.updatedAt && order.rank > winningOrder.rank));
+      records.set(row.id, useOtherOrder ? { ...winner, order } : winner);
     }
     return [...records.values()].sort((a, b) => a.id.localeCompare(b.id));
   }
 
   function merge(local, remote) {
     return {
-      tasks: mergeRecords(local.tasks, remote.tasks),
+      tasks: mergeRecords(local.tasks, remote.tasks, true),
       categories: mergeRecords(local.categories, remote.categories),
     };
   }
 
   const snapshot = ({ tasks, categories }) => ({ tasks, categories });
 
-  window.ReviewNotesTodo = { storageKey, read, write, normalize, merge, snapshot, categories, addCategory, saveTask, deleteTask };
+  window.ReviewNotesTodo = { storageKey, read, write, normalize, merge, snapshot, categories, addCategory, saveTask, deleteTask, compareTaskOrder, reorderTask };
 })();

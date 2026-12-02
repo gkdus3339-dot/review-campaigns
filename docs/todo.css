@@ -33,40 +33,6 @@
   font-weight: 780;
 }
 
-.todo-picker {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 6px;
-}
-
-.todo-picker[hidden] {
-  display: none;
-}
-
-.todo-picker button {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  min-height: 40px;
-  padding: 6px 10px;
-  max-width: 100%;
-  border-radius: var(--control-radius);
-  border: 1px solid var(--line);
-  color: var(--text);
-  overflow-wrap: anywhere;
-  text-align: left;
-  font-size: 13px;
-  font-weight: 700;
-}
-
-.todo-picker i {
-  flex: 0 0 auto;
-  width: 8px;
-  height: 8px;
-  border-radius: 50%;
-  background: var(--todo-color);
-}
-
 .todo-workspace {
   display: grid;
   align-items: start;
@@ -139,7 +105,6 @@
   gap: 7px;
 }
 
-.todo-heading,
 .todo-row,
 .todo-add {
   display: flex;
@@ -147,12 +112,10 @@
   gap: 10px;
 }
 
-.todo-heading {
-  justify-content: space-between;
-  flex-wrap: wrap;
-}
-
 .todo-progress {
+  display: flex;
+  align-items: center;
+  min-height: 44px;
   color: #000;
   font-size: 18px;
   font-weight: 700;
@@ -223,11 +186,55 @@
 }
 
 .todo-row {
+  position: relative;
   min-height: 44px;
 }
 
-.todo-category + .todo-row {
+.todo-category + .todo-order-group {
   margin-top: 3px;
+}
+
+.todo-grip {
+  display: grid;
+  flex: 0 0 44px;
+  align-self: stretch;
+  place-items: center;
+  min-height: 44px;
+  color: var(--muted);
+  cursor: grab;
+  touch-action: none;
+  user-select: none;
+  -webkit-tap-highlight-color: transparent;
+}
+
+.todo-grip:hover {
+  color: var(--text);
+}
+
+.todo-row[data-dragging] {
+  opacity: 0.45;
+}
+
+.todo-row[data-dragging] .todo-grip {
+  cursor: grabbing;
+}
+
+.todo-row[data-drop-side]::after {
+  content: "";
+  position: absolute;
+  inset-inline: 6px 12px;
+  height: 2px;
+  border-radius: 2px;
+  background: var(--todo-color);
+  pointer-events: none;
+}
+
+.todo-row[data-drop-side="before"]::after {
+  inset-block-start: 0;
+}
+
+.todo-row[data-drop-side="after"]::after {
+  inset-block-end: 0;
 }
 
 .todo-check {
@@ -271,6 +278,7 @@
   overflow-wrap: anywhere;
   font-size: 15px;
   letter-spacing: -0.01em;
+  -webkit-tap-highlight-color: transparent;
 }
 
 .todo-row.done .todo-title {
