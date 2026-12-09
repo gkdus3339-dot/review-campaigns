@@ -574,6 +574,7 @@ const KNOWN_PLATFORMS = [
     { name: "서울오빠", re: /서울오빠/, domain: /seoulouba\.co\.kr/i },
     { name: "리뷰플레이스", re: /리뷰플레이스/, domain: /reviewplace\.co\.kr/i },
     { name: "링블", re: /링블|\bringble\b/i, domain: /ringble\.co\.kr/i },
+    { name: "데일리뷰", re: /데일리뷰|\bdailyview\b/i, domain: /^https?:\/\/(?:www\.)?dailyview\.kr(?:[/:?#]|$)/i },
 ];
 const CATEGORY_RULES = [
     ["제품", /배송|택배|발송|수령|제품\s*체험|쿠팡|스마트스토어|정가/g],
@@ -582,7 +583,7 @@ const CATEGORY_RULES = [
     ["카페", /카페|커피|디저트|베이커리|브런치|케이크|빵집|라떼/g],
     [
         "맛집",
-        /식사|메뉴|코스|맛집|레스토랑|식당|고기|오마카세|파스타|횟집|술집|이자카야|정식|요리|치킨|피자|족발|곱창|와인|스시|초밥|한우|삼겹|디너|런치|노포/g,
+        /식사|메뉴|코스|맛집|레스토랑|식당|고기|오마카세|파스타|횟집|술집|이자카야|정식|요리|치킨|피자|족발|곱창|와인|스시|초밥|한우|삼겹|디너|런치|노포|감자탕|순대국|순댓국|국밥/g,
     ],
     ["생활/서비스", /필라테스|요가|PT|헬스|클래스|공방|사진관|스튜디오|세차|청소|키즈|학원|레슨|인테리어/g],
 ];
@@ -1830,6 +1831,7 @@ const NOISE_LINK = /bit\.ly|bitly\.com|tinyurl\.com|(?:^|\/\/|\.)goo\.gl|t\.co\/
 const TALK_LINK = /talk\.naver\.com|nid\.naver\.com|nidlogin/i;
 const CAMPAIGN_LINK = /campaign|detail\.php|\/detail\/|\/taste\/|\/cp\/|[?&](?:c|number|id|idx)=/i;
 const PLATFORM_HOST = /revu\.net|dinnerqueen\.net|reviewnote\.co\.kr|mrblog\.net|seoulouba\.co\.kr|reviewplace\.co\.kr|ringble\.co\.kr|xn--939au0g4vj8sq|강남맛집\.net/i;
+const DAILYVIEW_SIGNED_IN_PAGE = /^https?:\/\/(?:www\.)?dailyview\.kr\/(?:review_information|review_asign_list)\.php(?:[?#]|$)/i;
 function messageUrls(text) {
     const found = Array.from(text.matchAll(/https?:\/\/[^\s<>"'()[\]]+/gi), (match) => match[0].replace(/[.,!?)\]]+$/, ""));
     return [...new Set(found)];
@@ -1860,12 +1862,17 @@ async function loadLinkedPages(text) {
     const urls = messageUrls(text).filter((url) => !isNoiseLink(url));
     const pages = [];
     const failed = [];
+    const loginRequired = [];
     await Promise.all(urls.map(async (url) => {
+        if (DAILYVIEW_SIGNED_IN_PAGE.test(url)) {
+            loginRequired.push(url);
+            return;
+        }
         try {
             const body = await fetchReadable(url);
             if (isLoginWall(body)) {
                 if (!isTalkLink(url))
-                    failed.push(url);
+                    loginRequired.push(url);
                 return;
             }
             pages.push({ url, text: body });
@@ -1874,7 +1881,7 @@ async function loadLinkedPages(text) {
             failed.push(url);
         }
     }));
-    return { pages, failed };
+    return { pages, failed, loginRequired };
 }
 function isLoginWall(text) {
     if (/제공\s*내역|제공내역|리뷰어\s*미션|캠페인\s*미션|예약\s*번호|방문\s*가능\s*시간|필수\s*키워드|식사\s*체험|리뷰\s*등록\s*기간|리뷰\s*기간/.test(text)) {

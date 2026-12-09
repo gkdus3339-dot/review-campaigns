@@ -197,6 +197,7 @@
         auto: new Set(),
         message: "",
         parseNote: null,
+        parseLoginUrl: null,
         saving: false,
         error: null,
       };
@@ -431,6 +432,9 @@
     const categories = form.category && !RN.CATEGORIES.includes(form.category) ? RN.CATEGORIES.concat(form.category) : RN.CATEGORIES.slice();
     const paste = `<section class="paste-entry" aria-label="당첨 메시지 붙여넣기"><textarea id="paste-box" rows="7" aria-label="당첨 메시지" placeholder="예) [레뷰] 캠페인 선정 안내&#10;■ 제공내역 : 2인 코스 (6만원 상당)&#10;■ 방문기간 : 11.15 ~ 11.30&#10;■ 리뷰 마감 : 12.07">${esc(viewState.message)}</textarea><div class="row gap wrap"><button type="button" class="btn primary" id="parse-btn" data-action="parse" ${viewState.message.trim() && !viewState.parsing ? "" : "disabled"}>${viewState.parsing ? "읽는 중..." : "작성하기"}</button></div></section>`;
     const note = viewState.parseNote ? `<p class="parse-note" role="status">${icons.spark(16)} ${esc(viewState.parseNote)}</p>` : "";
+    const login = viewState.parseLoginUrl && RN.isSafeUrl(viewState.parseLoginUrl)
+      ? `<div class="stack-sm small"><a class="link" href="${esc(viewState.parseLoginUrl)}" target="_blank" rel="noopener noreferrer">캠페인 상세 열기</a><p class="muted">로그인 후 상세 화면에 적힌 제공 내역과 일정을 복사해 위 칸에 이어 붙이고 작성하기를 눌러주세요.</p></div>`
+      : "";
     const basics = `<section class="card fields">${field({
       label: "체험단",
       group: true,
@@ -533,7 +537,7 @@
       body: `<input id="f-review_url" data-field="review_url" type="url" inputmode="url" value="${esc(form.review_url)}" placeholder="https://blog.naver.com/..." maxlength="2000">`,
     })}</section>`;
     const error = viewState.error ? `<p class="form-error" role="alert">${esc(viewState.error)}</p>` : "";
-    return `<div class="stack">${pageHeader(viewState.mode === "edit" ? "캠페인 수정" : "체험단 추가", "", backButton())}<form id="campaign-form" data-form="campaign" class="stack form${viewState.mode === "create" ? " campaign-create" : ""}" autocomplete="off">${paste}${note}${basics}${dates}${notes}${error}<div class="sticky-actions"><button type="submit" class="btn primary block" ${viewState.saving ? "disabled" : ""}>${viewState.saving ? "저장 중..." : viewState.mode === "edit" ? "수정 완료" : "저장하기"}</button></div></form></div>`;
+    return `<div class="stack">${pageHeader(viewState.mode === "edit" ? "캠페인 수정" : "체험단 추가", "", backButton())}<form id="campaign-form" data-form="campaign" class="stack form${viewState.mode === "create" ? " campaign-create" : ""}" autocomplete="off">${paste}${note}${login}${basics}${dates}${notes}${error}<div class="sticky-actions"><button type="submit" class="btn primary block" ${viewState.saving ? "disabled" : ""}>${viewState.saving ? "저장 중..." : viewState.mode === "edit" ? "수정 완료" : "저장하기"}</button></div></form></div>`;
   }
 
   function listPage() {
@@ -1010,24 +1014,28 @@
 
   async function applyParse(text) {
     if (viewState.parsing) return;
+    const draft = viewState;
     viewState.parsing = true;
     viewState.message = text;
     viewState.parseNote = "메시지와 안의 링크를 읽고 있어요...";
+    viewState.parseLoginUrl = null;
     render();
     let pages = [];
     let failed = [];
+    let loginRequired = [];
     try {
       const loaded = await RN.loadLinkedPages(text);
       pages = loaded.pages;
       failed = loaded.failed;
+      loginRequired = loaded.loginRequired;
     } catch {
       failed = [];
     }
-    if (!viewState.form) {
-      viewState.parsing = false;
-      return;
-    }
+    if (viewState !== draft) return;
     const parsed = RN.parseWinMessage(text, { today: state.today, platforms: state.platforms, pages });
+    if (loginRequired.length && (!parsed.fields.offer || !parsed.fields.visit_end || !parsed.fields.deadline)) {
+      viewState.parseLoginUrl = loginRequired[0];
+    }
     viewState.parsing = false;
     if (parsed.filled.length === 0) {
       viewState.parseNote = "인식된 항목이 없어요. 메시지를 확인하거나 직접 입력해 주세요.";
