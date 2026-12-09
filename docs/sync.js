@@ -131,7 +131,14 @@
 
     let platforms = remote.platforms;
     if (base) {
-      if (!equal(local.platforms, base.platforms) && equal(remote.platforms, base.platforms)) platforms = local.platforms;
+      if (!equal(local.platforms, base.platforms)) {
+        if (equal(remote.platforms, base.platforms)) {
+          platforms = local.platforms;
+        } else {
+          const added = local.platforms.filter((name) => !base.platforms.includes(name));
+          platforms = added.reduce(RN.ensurePlatform, remote.platforms);
+        }
+      }
     } else if (!equal(local.platforms, RN.DEFAULT_PLATFORMS)) {
       platforms = equal(remote.platforms, RN.DEFAULT_PLATFORMS)
         ? local.platforms

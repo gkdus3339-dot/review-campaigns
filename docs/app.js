@@ -1064,10 +1064,14 @@
         const changes = Object.fromEntries(RN.CAMPAIGN_FIELDS
           .filter((key) => input[key] !== viewState.original[key])
           .map((key) => [key, input[key]]));
-        if (Object.keys(changes).length) replaceCampaign(RN.updateLocal(id, changes));
+        if (Object.keys(changes).length) {
+          replaceCampaign(RN.updateLocal(id, changes));
+          state.platforms = RN.loadLocal().platforms;
+        }
         replaceHash(`#/c/${encodeURIComponent(id)}`);
       } else {
         const campaign = RN.createLocal(input);
+        state.platforms = RN.loadLocal().platforms;
         scheduleSync();
         state.campaigns = [campaign].concat(state.campaigns.filter((item) => item.id !== campaign.id));
         replaceHash(`#/c/${encodeURIComponent(campaign.id)}`);

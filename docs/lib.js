@@ -346,7 +346,7 @@ function asCampaign(value) {
     }
 }
 function ensurePlatform(list, name) {
-    if (!name || list.includes(name))
+    if (!name || list.length >= 30 || list.some((item) => item.toLowerCase() === name.toLowerCase()))
         return list;
     const next = list.slice();
     const etc = next.indexOf("기타");
@@ -361,8 +361,9 @@ function loadLocal() {
 }
 function restoreLocalBackup(campaigns, platforms) {
     const restored = campaigns.map(asCampaign);
-    if (restored.some((campaign) => campaign === null))
+    if (restored.some((campaign) => campaign === null)) {
         throw new Error("체험단 기록이 올바르지 않은 백업이에요.");
+    }
     const importedPlatforms = parsePlatforms({ platforms });
     const data = read();
     const existing = new Map(data.campaigns.map((campaign) => [campaign.id, campaign]));
@@ -387,6 +388,7 @@ function createLocal(input) {
     const now = new Date().toISOString();
     const campaign = { id: __uuid(), ...fields, created_at: now, updated_at: now };
     data.campaigns.unshift(campaign);
+    data.platforms = ensurePlatform(data.platforms, campaign.platform);
     write(data);
     return campaign;
 }
@@ -396,8 +398,12 @@ function updateLocal(id, patch) {
     if (index < 0)
         throw new Error("캠페인을 찾을 수 없습니다");
     const fields = parseCampaign(patch, true);
-    const campaign = { ...data.campaigns[index], ...fields, updated_at: new Date(Math.max(Date.now(), (Date.parse(data.campaigns[index].updated_at) || 0) + 1)).toISOString() };
+    const previous = data.campaigns[index];
+    const updatedAt = new Date(Math.max(Date.now(), (Date.parse(previous.updated_at) || 0) + 1)).toISOString();
+    const campaign = { ...previous, ...fields, updated_at: updatedAt };
     data.campaigns[index] = campaign;
+    if (campaign.platform !== previous.platform)
+        data.platforms = ensurePlatform(data.platforms, campaign.platform);
     write(data);
     return campaign;
 }
@@ -460,7 +466,6 @@ function upcomingEvents(campaigns, today) {
         return order[a.kind] - order[b.kind];
     });
 }
-
 /** Keep each campaign together, ordered by its first event in the supplied list. */
 function groupCampaignEvents(events) {
     const groups = new Map();
@@ -867,6 +872,21 @@ function inferCategory(text) {
     }
     return best;
 }
+function inferSenderPlatform(head) {
+    for (const line of head.split("\n")) {
+        const notice = line.replace(/^\[\s*(?:Web발신|국제발신)\s*\]\s*/iu, "");
+        const heading = notice.match(/^(?:\[|【)?\s*([^\[\]【】]{2,40}?)\s*[\]】]\s*(?:(?:캠페인|체험단|리뷰어|기자단)\s*)?(?:선정|당첨)\s*(?:안내|알림|결과)?(?:\s|[!！.]|$)/u);
+        const greeting = /선정|당첨/.test(head)
+            ? notice.match(/^안녕하세요[,，.!！\s]+(.{2,40}?)\s*(?:입니다|이에요|예요)(?:[.!！,，]|$)/u)
+            : null;
+        const name = (heading?.[1] ?? greeting?.[1])?.trim();
+        if (name && /^[\p{L}\p{N}][\p{L}\p{N} &·+._-]*$/u.test(name) && /\p{L}/u.test(name) &&
+            !/^(?:체험단|캠페인|안내|공지|필독|체험단\s*운영팀|운영팀|담당자|업체|매장|기타)$/u.test(name) && !isPlaceToken(name)) {
+            return name;
+        }
+    }
+    return null;
+}
 function detectPlatform(text, urls, userPlatforms) {
     for (const url of urls) {
         const hit = KNOWN_PLATFORMS.find((p) => p.domain?.test(url));
@@ -877,14 +897,18 @@ function detectPlatform(text, urls, userPlatforms) {
         ...KNOWN_PLATFORMS,
         ...userPlatforms
             .filter((n) => n !== "기타" && !KNOWN_PLATFORMS.some((k) => k.name === n))
-            .map((n) => ({ name: n, re: new RegExp(n.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")) })),
+            .map((n) => ({ name: n, re: new RegExp(n.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"), "i") })),
     ];
-    const head = text.split("\n").slice(0, 3).join("\n");
+    const head = text.split("\n").filter(Boolean).slice(0, 5).join("\n");
     const bracketed = head.match(/[\[【]\s*([^\]】]+?)\s*[\]】]/g) ?? [];
     for (const b of bracketed) {
         const hit = defs.find((p) => p.re.test(b));
         if (hit)
             return hit.name;
+    }
+    const sender = inferSenderPlatform(head);
+    if (sender) {
+        return defs.find(({ name }) => name.toLowerCase() === sender.toLowerCase())?.name ?? sender;
     }
     let first = null;
     for (const p of defs) {
