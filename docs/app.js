@@ -5,6 +5,7 @@
   const RN = window.RN;
   const Sync = window.ReviewNotesSync;
   const Todo = window.ReviewNotesTodo;
+  const ImageReader = window.ReviewNotesImageReader;
   const workspaceNav = document.getElementById("workspace-nav");
   const view = document.getElementById("view");
   const nav = document.getElementById("nav");
@@ -39,6 +40,7 @@
   };
 
   const CAMPAIGN_STATUSES = ["당첨", "방문 완료", "리뷰 작성 완료"];
+  const MAX_CAMPAIGN_PHOTOS = 10;
 
   const TITLES = {
     home: "Blog",
@@ -196,6 +198,8 @@
         amountText: initial.amount != null ? initial.amount.toLocaleString("ko-KR") : "",
         auto: new Set(),
         message: "",
+        photos: [],
+        photoNotice: "",
         parseNote: null,
         parseLoginUrl: null,
         saving: false,
@@ -229,6 +233,8 @@
       : null;
     try {
       if (routeChanged) {
+        viewState?.parseController?.abort();
+        viewState?.photos?.forEach(({ url }) => URL.revokeObjectURL(url));
         currentKey = routeKey;
         viewState = freshView(parseRoute());
       }
@@ -424,16 +430,35 @@
     }).join("")}</div>`;
   }
 
+  function campaignPasteEntry() {
+    const { message, photos, photoNotice, parsing } = viewState;
+    const disabled = parsing ? "disabled" : "";
+    const canParse = !parsing && (message.trim() || photos.length);
+    const previews = photos.length ? `<ul class="campaign-photos" aria-label="첨부한 사진">${photos.map(({ url, name }, index) =>
+      `<li class="campaign-photo"><img src="${esc(url)}" alt="${esc(name)}"><button type="button" class="campaign-photo-remove" data-action="remove-campaign-photo" data-index="${index}" aria-label="사진 ${index + 1} 삭제" ${disabled}>${icons.close(15)}</button></li>`).join("")}</ul>` : "";
+    return `<section class="paste-entry" aria-label="당첨 메시지 붙여넣기">
+      <textarea id="paste-box" rows="7" aria-label="당첨 메시지" placeholder="당첨 메시지나 캠페인 안내를 붙여넣으세요. 캡처 사진도 함께 추가할 수 있어요." ${disabled}>${esc(message)}</textarea>
+      <input id="campaign-photo-input" type="file" accept="image/*" multiple hidden ${disabled}>
+      ${previews}
+      <div class="row gap wrap">
+        <button type="button" class="btn" data-action="add-campaign-photos" ${parsing || photos.length >= MAX_CAMPAIGN_PHOTOS ? "disabled" : ""}>사진 추가</button>
+        <span class="muted small" aria-label="첨부 사진 ${photos.length}장, 최대 ${MAX_CAMPAIGN_PHOTOS}장">${photos.length}/${MAX_CAMPAIGN_PHOTOS}장</span>
+        <button type="button" class="btn primary" id="parse-btn" data-action="parse" ${canParse ? "" : "disabled"}>${parsing ? "읽는 중..." : "작성하기"}</button>
+      </div>
+      ${photoNotice ? `<p class="small muted" role="status">${esc(photoNotice)}</p>` : ""}
+    </section>`;
+  }
+
   function formPage() {
     if (viewState.missing) return `<div class="stack">${pageHeader(viewState.mode === "edit" ? "캠페인 수정" : "체험단 추가", "", backButton())}${emptyBox("캠페인을 찾을 수 없어요")}</div>`;
     const form = viewState.form;
     const auto = (key) => viewState.auto.has(key);
     const platforms = form.platform && !state.platforms.includes(form.platform) ? state.platforms.concat(form.platform) : state.platforms;
     const categories = form.category && !RN.CATEGORIES.includes(form.category) ? RN.CATEGORIES.concat(form.category) : RN.CATEGORIES.slice();
-    const paste = `<section class="paste-entry" aria-label="당첨 메시지 붙여넣기"><textarea id="paste-box" rows="7" aria-label="당첨 메시지" placeholder="예) [레뷰] 캠페인 선정 안내&#10;■ 제공내역 : 2인 코스 (6만원 상당)&#10;■ 방문기간 : 11.15 ~ 11.30&#10;■ 리뷰 마감 : 12.07">${esc(viewState.message)}</textarea><div class="row gap wrap"><button type="button" class="btn primary" id="parse-btn" data-action="parse" ${viewState.message.trim() && !viewState.parsing ? "" : "disabled"}>${viewState.parsing ? "읽는 중..." : "작성하기"}</button></div></section>`;
-    const note = viewState.parseNote ? `<p class="parse-note" role="status">${icons.spark(16)} ${esc(viewState.parseNote)}</p>` : "";
+    const paste = campaignPasteEntry();
+    const note = viewState.parseNote ? `<p class="parse-note" role="status">${icons.spark(16)} <span id="campaign-parse-status">${esc(viewState.parseNote)}</span></p>` : "";
     const login = viewState.parseLoginUrl && RN.isSafeUrl(viewState.parseLoginUrl)
-      ? `<div class="stack-sm small"><a class="link" href="${esc(viewState.parseLoginUrl)}" target="_blank" rel="noopener noreferrer">캠페인 상세 열기</a><p class="muted">로그인 후 상세 화면에 적힌 제공 내역과 일정을 복사해 위 칸에 이어 붙이고 작성하기를 눌러주세요.</p></div>`
+      ? `<div class="stack-sm small"><a class="link" href="${esc(viewState.parseLoginUrl)}" target="_blank" rel="noopener noreferrer">캠페인 상세 열기</a><p class="muted">로그인 후 제공 내역과 일정이 보이는 화면을 캡처해 위에 추가한 뒤 작성하기를 눌러주세요.</p></div>`
       : "";
     const basics = `<section class="card fields">${field({
       label: "체험단",
@@ -537,7 +562,7 @@
       body: `<input id="f-review_url" data-field="review_url" type="url" inputmode="url" value="${esc(form.review_url)}" placeholder="https://blog.naver.com/..." maxlength="2000">`,
     })}</section>`;
     const error = viewState.error ? `<p class="form-error" role="alert">${esc(viewState.error)}</p>` : "";
-    return `<div class="stack">${pageHeader(viewState.mode === "edit" ? "캠페인 수정" : "체험단 추가", "", backButton())}<form id="campaign-form" data-form="campaign" class="stack form${viewState.mode === "create" ? " campaign-create" : ""}" autocomplete="off">${paste}${note}${login}${basics}${dates}${notes}${error}<div class="sticky-actions"><button type="submit" class="btn primary block" ${viewState.saving ? "disabled" : ""}>${viewState.saving ? "저장 중..." : viewState.mode === "edit" ? "수정 완료" : "저장하기"}</button></div></form></div>`;
+    return `<div class="stack">${pageHeader(viewState.mode === "edit" ? "캠페인 수정" : "체험단 추가", "", backButton())}<form id="campaign-form" data-form="campaign" class="stack form${viewState.mode === "create" ? " campaign-create" : ""}" autocomplete="off">${paste}${note}${login}${basics}${dates}${notes}${error}<div class="sticky-actions"><button type="submit" class="btn primary block" ${viewState.saving || viewState.parsing ? "disabled" : ""}>${viewState.saving ? "저장 중..." : viewState.mode === "edit" ? "수정 완료" : "저장하기"}</button></div></form></div>`;
   }
 
   function listPage() {
@@ -1012,34 +1037,71 @@
     }
   }
 
-  async function applyParse(text) {
-    if (viewState.parsing) return;
-    const draft = viewState;
-    viewState.parsing = true;
-    viewState.message = text;
-    viewState.parseNote = "메시지와 안의 링크를 읽고 있어요...";
-    viewState.parseLoginUrl = null;
-    render();
-    let pages = [];
-    let failed = [];
-    let loginRequired = [];
-    try {
-      const loaded = await RN.loadLinkedPages(text);
-      pages = loaded.pages;
-      failed = loaded.failed;
-      loginRequired = loaded.loginRequired;
-    } catch {
-      failed = [];
+  function addCampaignPhotos(files) {
+    const photos = viewState.photos;
+    const keys = new Set(photos.map(({ key }) => key));
+    let overLimit = false;
+    let unsupported = false;
+    for (const file of files) {
+      const key = `${file.name}/${file.size}/${file.lastModified}`;
+      if (keys.has(key)) continue;
+      const isImage = file.type ? file.type.startsWith("image/") : /\.(?:png|jpe?g|heic|heif|webp|avif|gif|bmp|tiff?)$/i.test(file.name);
+      if (!isImage || file.type === "image/svg+xml" || !file.size) {
+        unsupported = true;
+        continue;
+      }
+      if (photos.length >= MAX_CAMPAIGN_PHOTOS) {
+        overLimit = true;
+        continue;
+      }
+      keys.add(key);
+      photos.push({ key, name: file.name, url: URL.createObjectURL(file) });
     }
-    if (viewState !== draft) return;
-    const parsed = RN.parseWinMessage(text, { today: state.today, platforms: state.platforms, pages });
+    viewState.photoNotice = [
+      overLimit ? `사진은 최대 ${MAX_CAMPAIGN_PHOTOS}장까지 추가할 수 있어요.` : "",
+      unsupported ? "읽을 수 있는 사진 파일을 선택해 주세요." : "",
+    ].filter(Boolean).join(" ");
+    render();
+  }
+
+  async function applyParse(text) {
+    if (viewState.parsing || (!text.trim() && !viewState.photos.length)) return;
+    const draft = viewState;
+    const controller = new AbortController();
+    draft.parseController = controller;
+    draft.parsing = true;
+    draft.photoNotice = "";
+    draft.parseNote = draft.photos.length ? "사진 인식을 준비하고 있어요..." : "메시지와 안의 링크를 읽고 있어요...";
+    draft.parseLoginUrl = null;
+    render();
+
+    const linked = RN.loadLinkedPages(text).catch(() => ({ pages: [], failed: [], loginRequired: [] }));
+    let photoText = "";
+    if (draft.photos.length) {
+      try {
+        const read = await ImageReader.read(draft.photos, (index) => {
+          if (viewState !== draft) return;
+          draft.parseNote = `사진을 읽고 있어요 (${index}/${draft.photos.length}장)...`;
+          const status = document.getElementById("campaign-parse-status");
+          if (status) status.textContent = draft.parseNote;
+        }, controller.signal);
+        photoText = read.text;
+        if (read.unreadable) draft.photoNotice = `${read.unreadable}장의 글자를 읽지 못했어요. 글자가 선명한 사진으로 다시 시도해 주세요.`;
+      } catch {
+        draft.photoNotice = "사진을 읽지 못했어요. 연결을 확인하거나 PNG 또는 JPG 사진으로 다시 시도해 주세요.";
+      }
+    }
+    const { pages, failed, loginRequired } = await linked;
+    if (viewState !== draft || controller.signal.aborted) return;
+    draft.parseController = null;
+    const source = [text.trim(), photoText].filter(Boolean).join("\n\n");
+    const parsed = RN.parseWinMessage(source, { today: state.today, platforms: state.platforms, pages });
     if (loginRequired.length && (!parsed.fields.offer || !parsed.fields.visit_end || !parsed.fields.deadline)) {
       viewState.parseLoginUrl = loginRequired[0];
     }
     viewState.parsing = false;
     if (parsed.filled.length === 0) {
-      viewState.parseNote = "인식된 항목이 없어요. 메시지를 확인하거나 직접 입력해 주세요.";
-      viewState.message = text;
+      viewState.parseNote = "인식된 항목이 없어요. 입력한 글과 사진을 확인해 주세요.";
       render();
       return;
     }
@@ -1051,12 +1113,12 @@
     const names = parsed.filled.map((key) => FIELD_LABEL[key]).filter(Boolean);
     const missed = failed.length ? ` 이 링크는 읽지 못했습니다: ${failed.join(", ")}.` : "";
     viewState.parseNote = `${names.length}개 항목을 채웠어요: ${names.join(", ")}.${missed} 아래에서 확인 후 저장하세요.`;
-    viewState.message = text;
     render();
   }
 
   function submitCampaign(event) {
     event.preventDefault();
+    if (viewState.parsing || viewState.saving) return;
     if (!viewState.form.business_name.trim()) {
       viewState.error = "업체명을 입력해 주세요";
       render();
@@ -1430,6 +1492,17 @@
       applyParse(viewState.message);
       return;
     }
+    if (action === "add-campaign-photos") {
+      document.getElementById("campaign-photo-input")?.click();
+      return;
+    }
+    if (action === "remove-campaign-photo") {
+      const [photo] = viewState.photos.splice(Number(target.dataset.index), 1);
+      if (photo) URL.revokeObjectURL(photo.url);
+      viewState.photoNotice = "";
+      render();
+      return;
+    }
     if (action === "set-platform" || action === "set-category" || action === "set-status") {
       const key = action === "set-platform" ? "platform" : action === "set-category" ? "category" : "status";
       const value = target.dataset.value;
@@ -1531,7 +1604,7 @@
     if (el.id === "paste-box") {
       viewState.message = el.value;
       const button = document.getElementById("parse-btn");
-      if (button) button.disabled = !el.value.trim();
+      if (button) button.disabled = viewState.parsing || (!el.value.trim() && !viewState.photos.length);
       return;
     }
     if (el.id === "search-q") {
@@ -1557,6 +1630,10 @@
     if (!(el instanceof HTMLElement)) return;
     if (el.id === "backup-file") {
       if (el.files[0]) void restoreBackup(el.files[0]);
+      return;
+    }
+    if (el.id === "campaign-photo-input" && !viewState.parsing) {
+      addCampaignPhotos(el.files);
       return;
     }
     updateTodoDraft(el);
