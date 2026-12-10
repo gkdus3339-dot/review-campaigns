@@ -1076,7 +1076,7 @@
     render();
 
     const linked = RN.loadLinkedPages(text).catch(() => ({ pages: [], failed: [], loginRequired: [] }));
-    let photoText = "";
+    let screenshots = [];
     if (draft.photos.length) {
       try {
         const read = await ImageReader.read(draft.photos, (index) => {
@@ -1085,7 +1085,7 @@
           const status = document.getElementById("campaign-parse-status");
           if (status) status.textContent = draft.parseNote;
         }, controller.signal);
-        photoText = read.text;
+        screenshots = read.screenshots;
         if (read.unreadable) draft.photoNotice = `${read.unreadable}장의 글자를 읽지 못했어요. 글자가 선명한 사진으로 다시 시도해 주세요.`;
       } catch {
         draft.photoNotice = "사진을 읽지 못했어요. 연결을 확인하거나 PNG 또는 JPG 사진으로 다시 시도해 주세요.";
@@ -1094,8 +1094,7 @@
     const { pages, failed, loginRequired } = await linked;
     if (viewState !== draft || controller.signal.aborted) return;
     draft.parseController = null;
-    const source = [text.trim(), photoText].filter(Boolean).join("\n\n");
-    const parsed = RN.parseWinMessage(source, { today: state.today, platforms: state.platforms, pages });
+    const parsed = RN.parseWinMessage(text, { today: state.today, platforms: state.platforms, pages, screenshots });
     if (loginRequired.length && (!parsed.fields.offer || !parsed.fields.visit_end || !parsed.fields.deadline)) {
       viewState.parseLoginUrl = loginRequired[0];
     }

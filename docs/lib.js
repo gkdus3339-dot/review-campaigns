@@ -522,8 +522,9 @@ function yearSummary(months, year) {
 }
 
 /* src/lib/parser.ts */
-const DATE_FIELDS = new Set(["visitPeriod", "visitDate", "deadline", "won"]);
+const DATE_FIELDS = new Set(["visitPeriod", "visitReviewPeriod", "visitDate", "deadline", "won"]);
 const MULTILINE_FIELDS = new Set(["offer", "keywords", "guide"]);
+const SCREENSHOT_BOUNDARY = "\f";
 const LABELS = [
     ["platform", "플랫폼"],
     ["phone", "예약\\s*전화|예약\\s*번호|연락할\\s*번호|연락\\s*처|전화\\s*번호|전화번호|휴대폰\\s*번호|휴대폰|핸드폰|휴대\\s*전화|예약\\s*문의|문의\\s*(?:전화|번호)|네이버\\s*톡톡|톡톡"],
@@ -537,8 +538,11 @@ const LABELS = [
     ["address", "(?:매장|방문|업체|업장)\\s*(?:주소|위치)|주소|위치|지역|장소"],
     [
         "visitTime",
-        "방문\\s*가능\\s*시간|방문\\s*시간|체험\\s*시간|운영\\s*시간|영업\\s*시간|이용\\s*가능\\s*시간|이용\\s*시간|예약\\s*가능\\s*시간",
+        "방문\\s*가능\\s*시간|방문\\s*시간|체험\\s*(?:가능\\s*)?시간|운영\\s*시간|영업\\s*시간|이용\\s*가능\\s*시간|이용\\s*시간|예약\\s*가능\\s*시간",
     ],
+    ["visitDays", "(?:방문|체험|이용)\\s*가능\\s*요일"],
+    ["breakTime", "브레이크\\s*타임"],
+    ["visitReviewPeriod", "(?:체험|방문)\\s*(?:및|와|과|[/&·])\\s*리뷰\\s*기간"],
     [
         "visitPeriod",
         "방문\\s*가능\\s*(?:기간|일정)|방문\\s*(?:기간|일정|기한)|체험\\s*(?:가능\\s*)?(?:기간|일정)|이용\\s*(?:가능\\s*)?기간|사용\\s*기간",
@@ -556,14 +560,14 @@ const LABELS = [
     ["category", "카테고리|분야|유형"],
     ["won", "당첨\\s*일|선정\\s*일|발표\\s*일"],
 ];
-const LABEL_RES = LABELS.map(([field, pattern]) => ({
+const LABEL_RES = LABELS.map(([field, label]) => [field, label.replace(/(?<=[가-힣])(?=[가-힣])/gu, "\\s*")]).map(([field, pattern]) => ({
     field,
     re: new RegExp(`^(?:[\\[【<〈(]\\s*)?(${pattern})\\s*(?:([\\]】>〉)])\\s*[:：]?|([:：])|(\\s+[-–]\\s+)|(\\s+)|(?=$))\\s*(.*)$`, "iu"),
 }));
 const BULLET_RE = /^(?:[\s\-–—•·∙*▶►▷▸▹■□◆◇●○◎※✔✓☑✅❗❕❤⭐️→>]|\p{Extended_Pictographic}|\uFE0F|\u200D|\d{1,2}[.)]\s)+/u;
 const REGION_WORDS = "서울|경기|인천|부산|대구|대전|광주|울산|세종|강원|충북|충남|충청|전북|전남|전라|경북|경남|경상|제주";
 /** A short "key: value" line, which ends a multi-line block even when the key is not a known label. */
-const KEY_VALUE_RE = /^[^\s:]{1,10}(?:\s[^\s:]{1,6})?\s*:\s*\S/u;
+const KEY_VALUE_RE = /^[^\s:]{1,10}(?:\s[^\s:]{1,6})?\s*(?<!\d):\s*\S/u;
 const PENALTY_RE = /패널티|페널티|위약|보증금|벌금|환수|청구|배송비|추가\s*(?:금액|요금|비용)|추가금|자부담|초과|본인\s*부담|차감/;
 const KNOWN_PLATFORMS = [
     { name: "레뷰", re: /레뷰|\brevu\b/i, domain: /revu\.net/i },
@@ -820,7 +824,7 @@ function matchLabel(line) {
             continue;
         if (!strongSep && !space && value)
             continue;
-        if (!strongSep && DATE_FIELDS.has(field) && !/\d/.test(value))
+        if (!strongSep && DATE_FIELDS.has(field) && value.trim() && !/\d/.test(value))
             continue;
         if (!best || label.length > best.labelLen)
             best = { field, labelLen: label.length, value: value.trim() };
@@ -854,6 +858,9 @@ function cleanBusinessName(raw, platformNames) {
             name = name.slice(p.length).trim();
     }
     return name.slice(0, 120);
+}
+function isReservationFormField(line) {
+    return /^(?:(?:블로그|블로거(?:님)?)\s*(?:닉네임|이름|성함|아이디)|방문\s*(?:인원|날짜\s*[&/·]\s*시간))\s*[:：]/u.test(line);
 }
 function mapCategory(raw) {
     const hit = CATEGORIES.find((c) => raw.includes(c));
@@ -1064,7 +1071,7 @@ function clockHHMM(hour, minute, ampm) {
         return "23:59";
     if (minute < 0 || minute > 59 || hour < 0 || hour > 23)
         return null;
-    if (ampm && (hour < 1 || hour > 12))
+    if (ampm && (hour < 1 || (ampm === "am" && hour > 12)))
         return null;
     let h = hour;
     if (ampm === "pm" && h < 12)
@@ -1124,8 +1131,9 @@ function findTimeRange(text) {
         .map((line, index) => ({
         line,
         index,
-        score: /방문\s*가능\s*시간|방문\s*시간|체험\s*시간|운영\s*시간|영업\s*시간|이용\s*시간/.test(line) ? 2 : /상담\s*시간|점심\s*시간/.test(line) ? 0 : /시간|방문|운영|영업/.test(line) ? 1 : 0,
+        score: /(?:방문|체험|이용)\s*(?:가능\s*)?시간|운영\s*시간|영업\s*시간/.test(line) ? 2 : /상담\s*시간|점심\s*시간/.test(line) ? 0 : /시간|방문|운영|영업/.test(line) ? 1 : 0,
     }))
+        .filter(({ line, index }) => !/브레이크\s*타임/.test(line) && matchLabel(lines[index - 1]?.trim() ?? "")?.field !== "breakTime")
         .sort((a, b) => b.score - a.score || a.index - b.index);
     for (const item of ranked) {
         const found = rangeOnLine(item.line);
@@ -1154,7 +1162,7 @@ function headingName(line) {
         return "mission";
     if (/^(?:리뷰어\s*)?미션(?:\s|$|[:：])/.test(stripped))
         return "mission";
-    if (/^리뷰\s*작성\s*안내/.test(stripped))
+    if (/^리뷰\s*작성\s*안내|^포스팅\s*내\s*강조\s*필요한\s*부분/.test(stripped))
         return "review";
     if (/^필독/.test(stripped))
         return "must";
@@ -1164,7 +1172,7 @@ function cutFooter(text) {
     return text.split(/이용약관|사업자\s*등록|Copyright|모바일\s*버전|개인정보보호정책/i)[0].trim();
 }
 function isFooter(line) {
-    return /이용약관|사업자\s*등록|Copyright|모바일\s*버전|개인정보보호정책/i.test(line);
+    return line === SCREENSHOT_BOUNDARY || /이용약관|사업자\s*등록|Copyright|모바일\s*버전|개인정보보호정책/i.test(line);
 }
 function squash(value) {
     return value.replace(/\s+/g, "").replace(/[^\p{L}\p{N}]+/gu, "");
@@ -1220,7 +1228,7 @@ function groupSteps(lines) {
 }
 /** 미션, 리뷰작성안내, 필독, 예약 조율, or numbered instructions, kept as written. */
 function extractMission(rawLines) {
-    const trimmed = rawLines.map((line) => line.trim());
+    const trimmed = rawLines.map((line) => line === SCREENSHOT_BOUNDARY ? line : line.trim());
     const indexes = new Set();
     const chunks = [];
     for (let i = 0; i < trimmed.length; i++) {
@@ -1468,11 +1476,74 @@ function composeTimeNote(text, labeled) {
         return labeled.replace(/\s+/g, " ").trim().slice(0, 300);
     return null;
 }
+function screenshotText(photo) {
+    const source = normalize(photo.text);
+    const alternate = normalize(photo.alternate ?? "");
+    const body = source.split("\n").map((line) => line.trim());
+    const address = findAddress(body);
+    const alternateAddress = alternate && findAddress(alternate.split("\n"));
+    const addressPrefix = (value) => value.split(/[({]/, 1)[0].replace(/\s+/g, "");
+    const betterAddress = address && alternateAddress && addressPrefix(address) === addressPrefix(alternateAddress)
+        && /\([가-힣]+[동리]\)\s*\d+층/u.test(alternateAddress) ? alternateAddress : null;
+    const alternateBreak = alternate.match(/브레이크\s*타임\s*[:：]?\s*\n+\s*([^\n]+)/u)?.[1];
+    const betterBreak = alternateBreak && rangeOnLine(alternateBreak);
+    const lines = [];
+    const review = [];
+    let readingTemplate = false;
+    for (let index = 0; index < body.length; index++) {
+        const value = body[index];
+        if (!value)
+            continue;
+        if (/^예약\s*양식\s*[:：]?$/u.test(value)) {
+            readingTemplate = true;
+            continue;
+        }
+        if (readingTemplate) {
+            if (isReservationFormField(value) || /^업체\s*명\s*[:：]?\s*$/u.test(value))
+                continue;
+            readingTemplate = false;
+        }
+        if (photo.alternate && /리뷰어\s*선정\s*시\s*선정\s*알[람림]/u.test(value))
+            break;
+        const line = value
+            .replace(/^(?:[pPdD]{1,2}[>»]?|[\\»》]+)[ \t#]+(?=[가-힣])/u, "")
+            .replace(/^((?:필수\s*)?키워드)\s*키워드\s*복사\s*[:：]?\s*/u, "$1 ")
+            .trim();
+        if (!line || /^키워드\s*복사$/u.test(line) || /^[\p{P}\p{S}\s]+[가-힣]?$/u.test(line))
+            continue;
+        if (/^방문\s*인원$/u.test(line) && /\d\s*명/u.test(body[index + 1] ?? "")) {
+            lines.push("방문 인원: " + body[++index]);
+            continue;
+        }
+        if (photo.alternate && /^(?:반드시\s*제목|.*(?:카카오\s*리뷰|방문자\s*영수증\s*리뷰|인스타\s*피드)|포스팅해\s*주)/u.test(line)) {
+            review.push(line);
+            const next = body.slice(index + 1).find(Boolean);
+            if (next && /^https?:\/\//i.test(next) && isNoiseLink(next)) {
+                review.push(next);
+                index = body.indexOf(next, index + 1);
+            }
+            continue;
+        }
+        if (betterAddress && address && line.includes(address)) {
+            lines.push(line.replace(address, betterAddress));
+            continue;
+        }
+        if (betterBreak && matchLabel(lines.at(-1) ?? "")?.field === "breakTime" && !rangeOnLine(line)) {
+            lines.push([betterBreak.start, betterBreak.end].join(" ~ "));
+            continue;
+        }
+        lines.push(line);
+    }
+    if (review.length)
+        lines.push("리뷰 작성 안내", ...review);
+    return lines.join("\n");
+}
 // ---------------------------------------------------------------------------
 function parseWinMessage(input, options) {
     const { today } = options;
     const userPlatforms = options.platforms ?? [];
-    const text = normalize(input);
+    const photoTexts = (options.screenshots ?? []).map(screenshotText).filter(Boolean);
+    const text = [normalize(input), ...photoTexts].filter(Boolean).join("\n" + SCREENSHOT_BOUNDARY + "\n");
     const rawLines = text.split("\n");
     const lines = rawLines.map(cleanLine);
     const urls = Array.from(text.matchAll(/https?:\/\/[^\s<>"'()\[\]]+/gi), (m) => m[0].replace(/[.,!?)\]]+$/, ""));
@@ -1503,13 +1574,17 @@ function parseWinMessage(input, options) {
             for (let j = i + 1; j < lines.length; j++) {
                 if (missionIndexes.has(j) && hit.field !== "keywords" && hit.field !== "guide")
                     break;
+                if (rawLines[j] === SCREENSHOT_BOUNDARY)
+                    break;
                 const next = lines[j];
                 if (!next) {
                     if (value === "" && extra.length === 0)
                         continue;
                     break;
                 }
-                if (matchLabel(next) || /^https?:\/\//i.test(next))
+                if (matchLabel(next) || isReservationFormField(next) || headingName(next) || /^https?:\/\//i.test(next))
+                    break;
+                if (hit.field === "keywords" && /^(?:반드시|포스팅|다음\s*키워드|위\s*키워드)/u.test(next))
                     break;
                 const offerStarted = hit.field === "offer" && (value !== "" || extra.length > 0);
                 if (hit.field !== "offer" && KEY_VALUE_RE.test(next))
@@ -1530,7 +1605,7 @@ function parseWinMessage(input, options) {
             value = [value, ...extra].filter(Boolean).join("\n");
         if (hit.field === "keywords" || hit.field === "guide")
             blockedFromPlatformScan.add(i);
-        if (!value || isMenuWord(value))
+        if (!value || isMenuWord(value) || (hit.field === "business" && isReservationFormField(value)))
             continue;
         if (hit.field === "address" && !/(?:로|길|동|읍|면|구|시|\d)/.test(value))
             continue;
@@ -1624,6 +1699,15 @@ function parseWinMessage(input, options) {
     const deadline = labeled.get("deadline");
     if (deadline)
         set("deadline", findDates(deadline, today).at(-1)?.iso);
+    const visitAndReview = labeled.get("visitReviewPeriod");
+    if (visitAndReview) {
+        const { ranges } = findRanges(visitAndReview, today);
+        if (ranges[0]) {
+            set("visit_start", ranges[0].start);
+            set("visit_end", ranges[0].end);
+            set("deadline", ranges[0].end);
+        }
+    }
     const won = labeled.get("won");
     if (won)
         set("won_date", findDates(won, today)[0]?.iso);
@@ -1705,9 +1789,6 @@ function parseWinMessage(input, options) {
         set("visit_time_start", timeRange.start);
         set("visit_time_end", timeRange.end);
     }
-    const timeNote = composeTimeNote(text, labeledTime);
-    if (timeNote)
-        set("visit_time_note", timeNote);
     const labeledPhone = labeled.get("phone");
     set("phone", (labeledPhone && contactFromLine(labeledPhone)) || findContact(text));
     // Guide: labeled guide plus notable unlabeled notes
@@ -1715,6 +1796,14 @@ function parseWinMessage(input, options) {
     const g = labeled.get("guide");
     if (g)
         guideParts.push(stripUrls(g));
+    if (photoTexts.length) {
+        for (const line of lines) {
+            if (/^(?:방문\s*인원|예약\s*방법)\s*[:：]\s*\S/u.test(line) && !/필수\s*기재/u.test(line)) {
+                if (!guideParts.some((part) => part.includes(line)))
+                    guideParts.push(line);
+            }
+        }
+    }
     rawLines.forEach((raw, i) => {
         if (usedLines.has(i))
             return;
@@ -1735,8 +1824,9 @@ function parseWinMessage(input, options) {
         : inferCategory([fields.business_name, fields.offer, text].filter(Boolean).join("\n"));
     set("category", category);
     // Link: the campaign homepage outranks a visit card, a map, or a short link.
-    const labeledLink = labeled.get("link")?.match(/https?:\/\/\S+/)?.[0];
-    const bestUrl = [...urls].sort((a, b) => pageRank(b) - pageRank(a))[0];
+    const explicitUrl = labeled.get("link")?.match(/https?:\/\/\S+/)?.[0];
+    const labeledLink = explicitUrl && pageRank(explicitUrl) > 0 ? explicitUrl : undefined;
+    const bestUrl = urls.filter((url) => pageRank(url) > 0).sort((a, b) => pageRank(b) - pageRank(a))[0];
     const chosenUrl = labeledLink && bestUrl && pageRank(labeledLink) >= pageRank(bestUrl) ? labeledLink : (bestUrl ?? labeledLink);
     set("campaign_url", chosenUrl);
     const pages = [...(options.pages ?? [])].sort((a, b) => pageRank(a.url) - pageRank(b.url));
@@ -1778,8 +1868,18 @@ function parseWinMessage(input, options) {
             fields.category = facts.category;
     }
     const combinedNote = composeTimeNote([text, ...pages.map((page) => page.text)].join("\n"), labeledTime);
-    if (combinedNote)
-        fields.visit_time_note = combinedNote;
+    const days = labeled.get("visitDays");
+    const daysNote = days?.match(/^(매주\s*[/:]?\s*)?([월화수목금토일\s,·]+)$/u);
+    const weekdays = daysNote
+        ? (daysNote[1] ? "매주 " : "") + (daysNote[2].match(/[월화수목금토일]/gu) ?? []).join("·")
+        : days;
+    const breakTime = labeled.get("breakTime");
+    const breakRange = breakTime && rangeOnLine(breakTime);
+    const breakNote = breakRange && ["브레이크타임", breakRange.start, "~", breakRange.end].join(" ");
+    const sameDayNote = (weekdays || breakNote) && /당일\s*예약\s*불가/u.test(g ?? "") ? "당일 예약 불가" : null;
+    const timeNotes = [weekdays, breakNote, combinedNote || fields.visit_time_note, sameDayNote].filter(Boolean);
+    if (timeNotes.length)
+        fields.visit_time_note = [...new Set(timeNotes)].join(" / ").slice(0, 300);
     const filled = Object.keys(fields).filter((key) => {
         const value = fields[key];
         return value !== undefined && value !== "";
