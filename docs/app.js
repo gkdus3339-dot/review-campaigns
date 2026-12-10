@@ -941,7 +941,9 @@
     const keywordBlock = keywords.length
       ? `<section class="card"><div class="card-title-row"><h3 class="card-title">필수 키워드</h3><button type="button" class="btn small ghost" data-action="copy-keywords">${viewState.copied ? "복사됨" : "복사"}</button></div><div class="chips wrap">${keywords.map((keyword) => `<span class="chip keyword">${esc(keyword)}</span>`).join("")}</div></section>`
       : "";
-    const mission = `<section class="card"><h3 class="card-title">미션</h3>${campaign.mission ? `<div class="mission">${linkify(campaign.mission)}</div>` : '<p class="muted">미정</p>'}</section>`;
+    const legacyMission = campaign.platform === "데일리뷰" && /^리뷰\s*작성\s*안내\s*\n[\s\S]*(?:\n리뷰\s*작성\s*안내\s*\n|\n포스팅\s*내\s*강조\s*필요한\s*부분)/u.test(campaign.mission);
+    const missionText = (legacyMission && RN.cleanDailyviewMission(campaign.mission)) || campaign.mission;
+    const mission = `<section class="card"><h3 class="card-title">미션</h3>${missionText ? `<div class="mission">${linkify(missionText)}</div>` : '<p class="muted">미정</p>'}</section>`;
     const guide = campaign.guide ? `<section class="card"><h3 class="card-title">가이드 메모</h3><p class="pre">${esc(campaign.guide)}</p></section>` : "";
     const links = (campaign.campaign_url || campaign.review_url)
       ? `<section class="card links">${campaign.campaign_url ? safeLink(campaign.campaign_url, "캠페인 페이지") : ""}${campaign.review_url ? safeLink(campaign.review_url, "작성한 리뷰") : ""}</section>`

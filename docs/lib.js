@@ -525,6 +525,7 @@ function yearSummary(months, year) {
 const DATE_FIELDS = new Set(["visitPeriod", "visitReviewPeriod", "visitDate", "deadline", "won"]);
 const MULTILINE_FIELDS = new Set(["offer", "keywords", "guide"]);
 const SCREENSHOT_BOUNDARY = "\f";
+const POSTING_TOPICS = /메뉴.*가격.*네이버지도정보.*업체소개/u;
 const LABELS = [
     ["platform", "플랫폼"],
     ["phone", "예약\\s*전화|예약\\s*번호|연락할\\s*번호|연락\\s*처|전화\\s*번호|전화번호|휴대폰\\s*번호|휴대폰|핸드폰|휴대\\s*전화|예약\\s*문의|문의\\s*(?:전화|번호)|네이버\\s*톡톡|톡톡"],
@@ -1419,6 +1420,55 @@ function joinMission(current, extra) {
         .trim();
     return uniqueChunks([base, fresh]);
 }
+/** Keep legible Dailyview screenshot instructions while dropping UI headings and OCR fragments. */
+function cleanDailyviewMission(raw) {
+    const source = normalize(raw).split("\n").map(cleanLine).filter(Boolean);
+    const tasks = [];
+    const seen = new Set();
+    const add = (line, bullet = true) => {
+        const key = squash(line);
+        if (!key || seen.has(key))
+            return;
+        seen.add(key);
+        tasks.push(bullet ? "• " + line : line);
+    };
+    for (let index = 0; index < source.length; index++) {
+        const line = source[index].replace(/^(?:[pPdD]{1,2}[>»]?|[\\»》]+)\s+(?=[가-힣])/u, "");
+        if (isFooter(line) || headingName(line))
+            continue;
+        if (/^https?:\/\/[^\s<>"']+$/i.test(line)) {
+            add(line, false);
+            continue;
+        }
+        const compact = squash(line);
+        if (/제목앞머리.*(?:내용|본문).*태그.*키워드/u.test(compact)) {
+            add("제목 첫머리, 본문, 태그에 필수 키워드를 넣어 주세요.");
+            continue;
+        }
+        if (compact.includes("영업시간") && POSTING_TOPICS.test(compact)) {
+            add("영업시간, 메뉴, 가격, 네이버 지도 정보, 업체 소개를 게시글에 꼭 포함해 주세요.");
+            continue;
+        }
+        const wrapped = squash([line, source[index + 1] ?? "", source[index + 2] ?? ""].join(" "));
+        if (/포스팅작성시.*데일리뷰제공문구.*체험단위젯/u.test(compact) && /등록/u.test(wrapped)) {
+            add("게시글에 데일리뷰 제공 문구와 체험단 위젯을 꼭 등록해 주세요.");
+            continue;
+        }
+        if (/^(?:[A-Za-z]{1,2})?(?:필수|꼭)?(?:(?:포스팅|작성|등록|첨부)(?:해(?:주(?:세요|시면|시기)?)?|합니다)?|세요|주세요|합니다)$/u.test(compact))
+            continue;
+        // Keep complete instructions and short measurable requirements even when no phrase is known.
+        const complete = /(?:필수|이상|이내|이하|첨부|포함|등록|작성|표기|표시|금지|불가)(?:입니다)?[.!]?$/u.test(line)
+            || /(?:해(?:야\s*합니다|\s*주세요)|(?:넣어|올려|남겨|적어|달아)\s*주세요|바랍니다|감사드리겠습니다)(?:\s*[:;][)D])?[.!]?$/u.test(line);
+        const measurable = /(?:사진|영상|글자|자수|분량)/u.test(line) && /\d+\s*(?:장|개|초|분|자)/u.test(line);
+        if (/[가-힣]{2}/u.test(line) && (complete || measurable)) {
+            add(line.replace(/별\s*(\d+)\s*개/gu, "별 $1개")
+                .replace(/영수증\s*리뷰/gu, "영수증 리뷰")
+                .replace(/포토\s*리뷰/gu, "포토 리뷰")
+                .replace(/(작성|첨부|등록)해\s*주세요/gu, "$1해 주세요"));
+        }
+    }
+    return tasks.join("\n").slice(0, 8000);
+}
 function pageRank(url) {
     if (isNoiseLink(url))
         return 0;
@@ -1487,6 +1537,10 @@ function screenshotText(photo) {
         && /\([가-힣]+[동리]\)\s*\d+층/u.test(alternateAddress) ? alternateAddress : null;
     const alternateBreak = alternate.match(/브레이크\s*타임\s*[:：]?\s*\n+\s*([^\n]+)/u)?.[1];
     const betterBreak = alternateBreak && rangeOnLine(alternateBreak);
+    const completePostingRow = alternate.split("\n").find((line) => {
+        const compact = squash(line);
+        return compact.includes("영업시간") && POSTING_TOPICS.test(compact);
+    });
     const lines = [];
     const review = [];
     let readingTemplate = false;
@@ -1532,6 +1586,10 @@ function screenshotText(photo) {
             lines.push([betterBreak.start, betterBreak.end].join(" ~ "));
             continue;
         }
+        if (completePostingRow && !line.replace(/\s+/g, "").includes("영업시간") && POSTING_TOPICS.test(squash(line))) {
+            lines.push(completePostingRow);
+            continue;
+        }
         lines.push(line);
     }
     if (review.length)
@@ -1542,7 +1600,11 @@ function screenshotText(photo) {
 function parseWinMessage(input, options) {
     const { today } = options;
     const userPlatforms = options.platforms ?? [];
-    const photoTexts = (options.screenshots ?? []).map(screenshotText).filter(Boolean);
+    const screenshotSources = (options.screenshots ?? []).map((photo) => ({
+        text: screenshotText(photo),
+        dailyview: Boolean(photo.alternate && /^데일리뷰\s*\n/u.test(photo.text)),
+    }));
+    const photoTexts = screenshotSources.map(({ text }) => text).filter(Boolean);
     const text = [normalize(input), ...photoTexts].filter(Boolean).join("\n" + SCREENSHOT_BOUNDARY + "\n");
     const rawLines = text.split("\n");
     const lines = rawLines.map(cleanLine);
@@ -1779,7 +1841,15 @@ function parseWinMessage(input, options) {
             set("keywords", normalizeKeywords(tagLine));
     }
     if (missionBlock?.text) {
-        set("mission", missionBlock.text);
+        if (screenshotSources.some(({ dailyview }) => dailyview)) {
+            const missionFrom = (sources) => extractMission(sources.filter(Boolean).join("\n" + SCREENSHOT_BOUNDARY + "\n").split("\n"))?.text;
+            const ordinary = missionFrom([normalize(input), ...screenshotSources.filter(({ dailyview }) => !dailyview).map(({ text }) => text)]);
+            const dailyview = missionFrom(screenshotSources.filter(({ dailyview }) => dailyview).map(({ text }) => text));
+            set("mission", joinMission(ordinary, cleanDailyviewMission(dailyview ?? "")));
+        }
+        else {
+            set("mission", missionBlock.text);
+        }
         for (const index of missionBlock.indexes)
             usedLines.add(index);
     }
@@ -2066,6 +2136,7 @@ root.RN = {
   recentMonths: recentMonths,
   yearSummary: yearSummary,
   parseWinMessage: parseWinMessage,
+  cleanDailyviewMission: cleanDailyviewMission,
   loadLinkedPages: loadLinkedPages,
 };
 })(typeof window !== "undefined" ? window : globalThis);
