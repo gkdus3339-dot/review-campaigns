@@ -197,6 +197,7 @@
         original: { ...initial },
         amountText: initial.amount != null ? initial.amount.toLocaleString("ko-KR") : "",
         auto: new Set(),
+        beforeAutofill: new Map(),
         message: "",
         photos: [],
         photoNotice: "",
@@ -449,6 +450,10 @@
     </section>`;
   }
 
+  function campaignMissionText({ platform, mission }) {
+    return platform === "데일리뷰" ? RN.displayDailyviewMission(mission) : mission;
+  }
+
   function formPage() {
     if (viewState.missing) return `<div class="stack">${pageHeader(viewState.mode === "edit" ? "캠페인 수정" : "체험단 추가", "", backButton())}${emptyBox("캠페인을 찾을 수 없어요")}</div>`;
     const form = viewState.form;
@@ -535,6 +540,7 @@
       autoKey: "status",
       body: choiceChips(CAMPAIGN_STATUSES, displayCampaignStatus(form.status), "set-status"),
     })}</section>`;
+    const missionPreview = campaignMissionText(form);
     const notes = `<section class="card fields">${field({
       label: "필수 키워드",
       auto: auto("keywords"),
@@ -546,7 +552,7 @@
       auto: auto("mission"),
       autoKey: "mission",
       hint: "번호와 링크를 그대로 붙여 넣어요",
-      body: `<textarea id="f-mission" data-field="mission" rows="8" placeholder="1. 제목에 키워드를 넣어 주세요" maxlength="8000">${esc(form.mission)}</textarea>${form.mission ? `<div class="mission preview">${linkify(form.mission)}</div>` : ""}`,
+      body: `<textarea id="f-mission" data-field="mission" rows="8" placeholder="1. 제목에 키워드를 넣어 주세요" maxlength="8000">${esc(form.mission)}</textarea>${missionPreview ? `<div class="mission preview">${linkify(missionPreview)}</div>` : ""}`,
     })}${field({
       label: "가이드 메모",
       auto: auto("guide"),
@@ -941,8 +947,7 @@
     const keywordBlock = keywords.length
       ? `<section class="card"><div class="card-title-row"><h3 class="card-title">필수 키워드</h3><button type="button" class="btn small ghost" data-action="copy-keywords">${viewState.copied ? "복사됨" : "복사"}</button></div><div class="chips wrap">${keywords.map((keyword) => `<span class="chip keyword">${esc(keyword)}</span>`).join("")}</div></section>`
       : "";
-    const legacyMission = campaign.platform === "데일리뷰" && /^리뷰\s*작성\s*안내\s*\n[\s\S]*(?:\n리뷰\s*작성\s*안내\s*\n|\n포스팅\s*내\s*강조\s*필요한\s*부분)/u.test(campaign.mission);
-    const missionText = (legacyMission && RN.cleanDailyviewMission(campaign.mission)) || campaign.mission;
+    const missionText = campaignMissionText(campaign);
     const mission = `<section class="card"><h3 class="card-title">미션</h3>${missionText ? `<div class="mission">${linkify(missionText)}</div>` : '<p class="muted">미정</p>'}</section>`;
     const guide = campaign.guide ? `<section class="card"><h3 class="card-title">가이드 메모</h3><p class="pre">${esc(campaign.guide)}</p></section>` : "";
     const links = (campaign.campaign_url || campaign.review_url)
@@ -1000,7 +1005,10 @@
   }
 
   function clearAuto(keys) {
-    for (const key of keys) viewState.auto.delete(key);
+    for (const key of keys) {
+      viewState.auto.delete(key);
+      viewState.beforeAutofill.delete(key);
+    }
     document.querySelectorAll("[data-auto]").forEach((node) => {
       const names = node.getAttribute("data-auto").split(/\s+/);
       if (!names.some((name) => viewState.auto.has(name))) {
@@ -1027,12 +1035,13 @@
     else clearAuto([key]);
     if (key === "mission") {
       let preview = el.parentElement && el.parentElement.querySelector(".mission.preview");
-      if (String(value).trim()) {
+      const mission = campaignMissionText(viewState.form);
+      if (mission.trim()) {
         if (!preview && el.parentElement) {
           el.insertAdjacentHTML("afterend", '<div class="mission preview"></div>');
           preview = el.parentElement.querySelector(".mission.preview");
         }
-        if (preview) preview.innerHTML = linkify(value);
+        if (preview) preview.innerHTML = linkify(mission);
       } else if (preview) {
         preview.remove();
       }
@@ -1088,7 +1097,10 @@
           if (status) status.textContent = draft.parseNote;
         }, controller.signal);
         screenshots = read.screenshots;
-        if (read.unreadable) draft.photoNotice = `${read.unreadable}장의 글자를 읽지 못했어요. 글자가 선명한 사진으로 다시 시도해 주세요.`;
+        draft.photoNotice = [
+          read.unreadable ? `${read.unreadable}장의 글자를 읽지 못했어요. 글자가 선명한 사진으로 다시 시도해 주세요.` : "",
+          read.fallbackRead ? `사진 ${read.fallbackRead}장은 기본 인식으로 일정, 주소, 연락처만 확인했어요. 업체명과 미션을 읽으려면 작성하기를 다시 눌러 주세요.` : "",
+        ].filter(Boolean).join(" ");
       } catch {
         draft.photoNotice = "사진을 읽지 못했어요. 연결을 확인하거나 PNG 또는 JPG 사진으로 다시 시도해 주세요.";
       }
@@ -1097,8 +1109,22 @@
     if (viewState !== draft || controller.signal.aborted) return;
     draft.parseController = null;
     const parsed = RN.parseWinMessage(text, { today: state.today, platforms: state.platforms, pages, screenshots });
+    if (screenshots.some((photo) => photo.method === "paddle") && !parsed.fields.business_name && !draft.photoNotice) {
+      draft.photoNotice = "업체명을 확실히 읽지 못했어요. 업체명이 선명하게 나온 캡처를 추가하거나 직접 확인해 주세요.";
+    }
     if (loginRequired.length && (!parsed.fields.offer || !parsed.fields.visit_end || !parsed.fields.deadline)) {
       viewState.parseLoginUrl = loginRequired[0];
+    }
+    for (const key of ["business_name", "mission"]) {
+      if (Object.hasOwn(parsed.fields, key)) {
+        if (!draft.beforeAutofill.has(key)) {
+          draft.beforeAutofill.set(key, draft.form[key]);
+        }
+      } else if (draft.beforeAutofill.has(key)) {
+        draft.form[key] = draft.beforeAutofill.get(key);
+        draft.beforeAutofill.delete(key);
+        draft.auto.delete(key);
+      }
     }
     viewState.parsing = false;
     if (parsed.filled.length === 0) {
@@ -1113,7 +1139,9 @@
     viewState.auto = new Set(parsed.filled);
     const names = parsed.filled.map((key) => FIELD_LABEL[key]).filter(Boolean);
     const missed = failed.length ? ` 이 링크는 읽지 못했습니다: ${failed.join(", ")}.` : "";
-    viewState.parseNote = `${names.length}개 항목을 채웠어요: ${names.join(", ")}.${missed} 아래에서 확인 후 저장하세요.`;
+    const koreanRead = screenshots.filter((photo) => photo.method === "paddle").length;
+    const photoStatus = koreanRead ? `한국어 사진 인식 ${koreanRead}/${draft.photos.length}장 · ` : "";
+    viewState.parseNote = `${photoStatus}${names.length}개 항목을 채웠어요: ${names.join(", ")}.${missed} 아래에서 확인 후 저장하세요.`;
     render();
   }
 

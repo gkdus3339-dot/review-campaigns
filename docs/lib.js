@@ -1469,6 +1469,31 @@ function cleanDailyviewMission(raw) {
     }
     return tasks.join("\n").slice(0, 8000);
 }
+function isScreenshotMenu(line) {
+    return /^(?:홈|1\s*:\s*1(?:\s*문의)?|전체\s*메뉴|받은\s*메[시세]지|마이\s*페이지)$/u.test(line)
+        || /전체\s*메뉴.*(?:받은\s*메[시세]지|마이\s*페이지)/u.test(line);
+}
+function isOcrFragment(line) {
+    return /^(?:[가-힣]|[a-z]{1,3}|[+=[\]()®©\d\s]+[a-z가-힣]{0,3}[)+>\s]*)$/iu.test(line)
+        || /^[A-Z]{1,3}\s+[A-Z]{3,}[!?]$/u.test(line);
+}
+function cleanScreenshotMission(text) {
+    return text.split("\n").filter((raw) => {
+        const line = cleanLine(raw);
+        return !isScreenshotMenu(line) && !isOcrFragment(line);
+    }).join("\n").trim();
+}
+function displayDailyviewMission(raw) {
+    const lines = normalize(raw).split("\n").map((line) => line.trim());
+    const previousLayout = /^리뷰\s*작성\s*안내\s*\n[\s\S]*(?:\n리뷰\s*작성\s*안내\s*\n|\n포스팅\s*내\s*강조\s*필요한\s*부분)/u.test(raw);
+    const brokenLayout = lines.filter(isOcrFragment).length >= 2;
+    if (!previousLayout && !brokenLayout && !lines.some(isScreenshotMenu))
+        return raw;
+    const text = cleanScreenshotMission(lines.join("\n"));
+    const structured = dailyviewStructuredMission(text);
+    const instructions = cleanDailyviewMission(text);
+    return uniqueChunks([structured, instructions]) || text.trim() || raw;
+}
 function pageRank(url) {
     if (isNoiseLink(url))
         return 0;
@@ -1526,6 +1551,83 @@ function composeTimeNote(text, labeled) {
         return labeled.replace(/\s+/g, " ").trim().slice(0, 300);
     return null;
 }
+function isDailyviewScreenshot(photo) {
+    return Boolean(photo.dailyview || (photo.alternate && /^데일리뷰\s*\n/u.test(photo.text)));
+}
+function dailyviewReviewRequirements(text) {
+    const checklist = [
+        { pattern: /([\d,]+)자이상/u, format: (value) => value + "자 이상" },
+        { pattern: /사진([\d,]+)장이상/u, format: (value) => "사진 " + value + "장 이상" },
+        { pattern: /동영상([\d,]+)개이상/u, format: (value) => "동영상 " + value + "개 이상" },
+        { pattern: /지도정보첨부/u, format: () => "지도 정보 첨부" },
+        { pattern: /키워드([\d,]+)회이상/u, format: (value) => "키워드 " + value + "회 이상" },
+        { pattern: /영수증리뷰/u, format: () => "영수증 리뷰" },
+        { pattern: /예약[필플]수/u, format: () => "예약 필수" },
+    ];
+    return checklist.flatMap(({ pattern, format }) => {
+        const hit = text.match(pattern);
+        return hit ? ["• " + format(hit[1] ?? "")] : [];
+    });
+}
+function dailyviewStructuredMission(text) {
+    const lines = text.split("\n");
+    const checklistIndex = lines.findIndex((line) => /^리뷰\s*작성\s*가이드/u.test(line));
+    const highlightsIndex = lines.findIndex((line) => /^포스팅\s*내\s*강조\s*필요한\s*부분/u.test(line));
+    const checklistEnd = highlightsIndex > checklistIndex ? highlightsIndex : lines.length;
+    const checklist = lines.slice(checklistIndex + 1, checklistEnd).join("").replace(/\s+/gu, "");
+    const list = checklistIndex < 0 ? [] : dailyviewReviewRequirements(checklist);
+    const keywordPlacement = /제목앞머리.*(?:내용|본문).*태그.*키워드/u.test(squash(text))
+        ? ["• 제목 앞머리, 본문, 태그에 필수 키워드 넣기"] : [];
+    const highlights = [];
+    if (highlightsIndex >= 0) {
+        for (const line of lines.slice(highlightsIndex + 1)) {
+            if (headingName(line) || isFooter(line) || /^리뷰\s*작성\s*가이드|^데일리뷰(?:\s*리뷰\s*주의사항)?$/u.test(line))
+                break;
+            if (/^(?:주세요|세요|합니다)[.!]?$/u.test(line))
+                continue;
+            if (isOcrFragment(line))
+                continue;
+            if (!/[가-힣]{2}/u.test(line) || /등록해\s*주|포스팅\s*작성\s*시|필수\s*작성/u.test(line) || POSTING_TOPICS.test(squash(line)))
+                continue;
+            if (/^(?:[있잇]음|완벽그자체)/u.test(line) && highlights.length) {
+                highlights[highlights.length - 1] += " " + line.replace(/^잇음/u, "있음");
+            }
+            else {
+                highlights.push(line);
+            }
+        }
+    }
+    return [
+        [...list, ...keywordPlacement].join("\n"),
+        highlights.length ? ["포스팅 내 강조할 부분", ...highlights].join("\n") : "",
+    ].filter(Boolean).join("\n\n");
+}
+function singleCharacterDifference(first, second) {
+    return first.length === second.length && [...first].filter((char, index) => char !== second[index]).length === 1;
+}
+function betterScreenshotBusiness(name, screenshots) {
+    const dailyview = screenshots.filter(isDailyviewScreenshot);
+    const candidates = dailyview.flatMap((photo) => photo.businessNames ?? []);
+    const compact = squash(name);
+    const score = Math.max(0, ...candidates.filter((item) => squash(item.text) === compact).map((item) => item.score));
+    const match = candidates.filter((item) => {
+        const other = squash(item.text);
+        return item.score > score && compact.length >= 6 && singleCharacterDifference(compact, other);
+    }).sort((a, b) => b.score - a.score)[0];
+    const best = match?.text ?? name;
+    // A posting brief can repeat a distinctive part of the store name in a clearer line.
+    const references = new Set(dailyview.flatMap(({ text }) => [...text.matchAll(/상호\s*처럼\s+([가-힣]{3,})(?:에서|에|으로|로|을|를)(?=\s|$)/gu)]
+        .map((hit) => hit[1])));
+    for (const reference of references) {
+        const offsets = Array.from({ length: best.length - reference.length + 1 }, (_, index) => index)
+            .filter((index) => singleCharacterDifference(best.slice(index, index + reference.length), reference));
+        if (!best.includes(reference) && offsets.length === 1) {
+            const index = offsets[0];
+            return best.slice(0, index) + reference + best.slice(index + reference.length);
+        }
+    }
+    return best;
+}
 function screenshotText(photo) {
     const source = normalize(photo.text);
     const alternate = normalize(photo.alternate ?? "");
@@ -1541,8 +1643,9 @@ function screenshotText(photo) {
         const compact = squash(line);
         return compact.includes("영업시간") && POSTING_TOPICS.test(compact);
     });
-    const lines = [];
+    const lines = photo.dailyview ? ["데일리뷰"] : [];
     const review = [];
+    const lowConfidence = new Set((photo.lowConfidenceLines ?? []).map((line) => normalize(line).trim()));
     let readingTemplate = false;
     for (let index = 0; index < body.length; index++) {
         const value = body[index];
@@ -1561,13 +1664,24 @@ function screenshotText(photo) {
             break;
         const line = value
             .replace(/^(?:[pPdD]{1,2}[>»]?|[\\»》]+)[ \t#]+(?=[가-힣])/u, "")
-            .replace(/^((?:필수\s*)?키워드)\s*키워드\s*복사\s*[:：]?\s*/u, "$1 ")
+            .replace(/^((?:필수\s*)?키워드)[\s_|｜·-]*키워드\s*복사\s*[:：]?\s*/u, "$1 ")
             .trim();
-        if (!line || /^키워드\s*복사$/u.test(line) || /^[\p{P}\p{S}\s]+[가-힣]?$/u.test(line))
+        if (!line || /^키워드\s*복사$/u.test(line) || isScreenshotMenu(line)
+            || /^[\p{P}\p{S}\s]+[가-힣]?$/u.test(line))
+            continue;
+        if (lowConfidence.has(value) && (isOcrFragment(line) || /[A-Z]{4,}/u.test(line)))
             continue;
         if (/^방문\s*인원$/u.test(line) && /\d\s*명/u.test(body[index + 1] ?? "")) {
             lines.push("방문 인원: " + body[++index]);
             continue;
+        }
+        if (photo.dailyview && /^반드시$/u.test(line)) {
+            const end = body.findIndex((row, rowIndex) => rowIndex > index && rowIndex <= index + 8 && /^포스팅해\s*주/u.test(row));
+            if (end > index && /제목앞머리.*태그.*키워드/u.test(squash(body.slice(index, end + 1).join(" ")))) {
+                lines.push("반드시 제목 앞머리, 본문, 태그에 키워드를 포함해 주세요.");
+                index = end;
+                continue;
+            }
         }
         if (photo.alternate && /^(?:반드시\s*제목|.*(?:카카오\s*리뷰|방문자\s*영수증\s*리뷰|인스타\s*피드)|포스팅해\s*주)/u.test(line)) {
             review.push(line);
@@ -1598,11 +1712,29 @@ function screenshotText(photo) {
 }
 // ---------------------------------------------------------------------------
 function parseWinMessage(input, options) {
+    const photos = options.screenshots ?? [];
+    const basic = photos.filter(({ method }) => method === "basic");
+    if (!basic.length)
+        return parseCampaignSources(input, options);
+    const result = parseCampaignSources(input, { ...options, screenshots: photos.filter(({ method }) => method !== "basic") });
+    const fallback = parseCampaignSources("", { today: options.today, platforms: options.platforms, screenshots: basic });
+    // The basic reader can recover structured details without filling free-form fields.
+    for (const key of ["region", "phone", "visit_start", "visit_end", "deadline", "visit_time_start", "visit_time_end"]) {
+        const value = fallback.fields[key];
+        if (value && result.fields[key] === undefined) {
+            result.fields[key] = value;
+            result.filled.push(key);
+        }
+    }
+    return result;
+}
+function parseCampaignSources(input, options) {
     const { today } = options;
     const userPlatforms = options.platforms ?? [];
     const screenshotSources = (options.screenshots ?? []).map((photo) => ({
         text: screenshotText(photo),
-        dailyview: Boolean(photo.alternate && /^데일리뷰\s*\n/u.test(photo.text)),
+        dailyview: isDailyviewScreenshot(photo),
+        structured: Boolean(photo.dailyview),
     }));
     const photoTexts = screenshotSources.map(({ text }) => text).filter(Boolean);
     const text = [normalize(input), ...photoTexts].filter(Boolean).join("\n" + SCREENSHOT_BOUNDARY + "\n");
@@ -1709,7 +1841,15 @@ function parseWinMessage(input, options) {
     // Business name
     const labeledBusiness = labeled.get("business");
     const regionFromBracket = (labeledBusiness ?? text).match(new RegExp(`[\\[【]\\s*((?:${REGION_WORDS})[^\\]】\\n]*)[\\]】]`, "u"))?.[1];
-    const business = labeledBusiness ? stripUrls(labeledBusiness) : findBusinessInText(text);
+    const typedBusiness = normalize(input).split("\n").some((line) => matchLabel(cleanLine(line))?.field === "business");
+    const paddlePhotos = (options.screenshots ?? []).filter(({ method }) => method === "paddle");
+    const screenshotBusinessConfirmed = !paddlePhotos.length || paddlePhotos.some(({ businessNames }) => businessNames?.some(({ text: name, score }) => score >= .78 && squash(name) === squash(labeledBusiness ?? "")));
+    const photoBusiness = screenshotBusinessConfirmed ? labeledBusiness : undefined;
+    const business = labeledBusiness && typedBusiness
+        ? stripUrls(labeledBusiness)
+        : photoBusiness
+            ? stripUrls(betterScreenshotBusiness(photoBusiness, options.screenshots ?? []))
+            : findBusinessInText(paddlePhotos.length ? normalize(input) : text);
     if (business) {
         const named = formatShopName(cleanBusinessName(business, platformNames));
         if (named && !isGreeting(named))
@@ -1717,16 +1857,20 @@ function parseWinMessage(input, options) {
     }
     // Offer & amount
     const offer = labeled.get("offer");
-    if (offer)
-        set("offer", stripUrls(offer));
+    if (offer) {
+        const displayOffer = offer.replace(/(\d+g)\s*(or)\s*/giu, "$1 $2 ").replace(/[ \t]*\(\s*\n\s*(\d+\s*인\))/gu, " ($1");
+        set("offer", stripUrls(screenshotSources.some(({ structured }) => structured) ? displayOffer : offer));
+    }
     const labeledAmount = labeled.get("amount");
     let amount = null;
     if (labeledAmount)
         amount = pickAmount(labeledAmount);
     if (amount === null && offer)
         amount = pickAmount(offer);
+    const amountLines = screenshotSources.some(({ dailyview }) => dailyview)
+        ? lines.filter((_, index) => !missionIndexes.has(index)) : lines;
     if (amount === null) {
-        const offerish = lines.filter((l) => /상당|제공|식사권|체험권|이용권|숙박권|상품권|바우처|금액|정가|세트|코스/.test(l) && !PENALTY_RE.test(l));
+        const offerish = amountLines.filter((l) => /상당|제공|식사권|체험권|이용권|숙박권|상품권|바우처|금액|정가|세트|코스/.test(l) && !PENALTY_RE.test(l));
         amount = pickAmount(offerish.join("\n"));
         if (amount !== null && !offer) {
             const line = offerish.find((l) => findAmounts(l).length > 0 && !matchLabel(l));
@@ -1735,7 +1879,7 @@ function parseWinMessage(input, options) {
         }
     }
     if (amount === null)
-        amount = pickAmount(lines.filter((l) => !PENALTY_RE.test(l)).join("\n"));
+        amount = pickAmount(amountLines.filter((l) => !PENALTY_RE.test(l)).join("\n"));
     set("amount", amount);
     // Address / region
     const address = labeled.get("address");
@@ -1840,17 +1984,23 @@ function parseWinMessage(input, options) {
         if (tagLine)
             set("keywords", normalizeKeywords(tagLine));
     }
-    if (missionBlock?.text) {
-        if (screenshotSources.some(({ dailyview }) => dailyview)) {
+    const structuredMission = uniqueChunks(screenshotSources.filter(({ structured }) => structured)
+        .map(({ text }) => dailyviewStructuredMission(text)));
+    if (missionBlock?.text || structuredMission) {
+        if (screenshotSources.length) {
             const missionFrom = (sources) => extractMission(sources.filter(Boolean).join("\n" + SCREENSHOT_BOUNDARY + "\n").split("\n"))?.text;
-            const ordinary = missionFrom([normalize(input), ...screenshotSources.filter(({ dailyview }) => !dailyview).map(({ text }) => text)]);
+            const typedMission = missionFrom([normalize(input)]);
+            const otherPhotoMission = missionFrom(screenshotSources.filter(({ dailyview }) => !dailyview).map(({ text }) => text));
+            const ordinary = joinMission(typedMission, cleanScreenshotMission(otherPhotoMission ?? ""));
             const dailyview = missionFrom(screenshotSources.filter(({ dailyview }) => dailyview).map(({ text }) => text));
-            set("mission", joinMission(ordinary, cleanDailyviewMission(dailyview ?? "")));
+            const mission = uniqueChunks([structuredMission, joinMission(ordinary, cleanDailyviewMission(dailyview ?? ""))]);
+            if (mission)
+                set("mission", mission);
         }
         else {
-            set("mission", missionBlock.text);
+            set("mission", missionBlock?.text);
         }
-        for (const index of missionBlock.indexes)
+        for (const index of missionBlock?.indexes ?? [])
             usedLines.add(index);
     }
     const labeledTime = labeled.get("visitTime");
@@ -1879,6 +2029,8 @@ function parseWinMessage(input, options) {
             return;
         const line = lines[i];
         if (!line)
+            return;
+        if (structuredMission && /^반드시 제목 앞머리, 본문, 태그에 키워드를 포함해 주세요\.$/u.test(line))
             return;
         if (/^\s*※/.test(raw) || /반드시|필수|꼭\s|금지|유의/.test(line)) {
             if (!guideParts.some((p) => p.includes(line)))
@@ -2137,6 +2289,7 @@ root.RN = {
   yearSummary: yearSummary,
   parseWinMessage: parseWinMessage,
   cleanDailyviewMission: cleanDailyviewMission,
+  displayDailyviewMission: displayDailyviewMission,
   loadLinkedPages: loadLinkedPages,
 };
 })(typeof window !== "undefined" ? window : globalThis);
