@@ -237,6 +237,20 @@
   inset-block-end: 0;
 }
 
+.todo-group[data-drop-group] {
+  position: relative;
+}
+
+.todo-group[data-drop-group]::before {
+  content: "";
+  position: absolute;
+  inset: 0 -10px -7px;
+  border: 2px solid var(--todo-color);
+  border-radius: 12px;
+  background: color-mix(in srgb, var(--todo-color) 8%, transparent);
+  pointer-events: none;
+}
+
 .todo-check {
   width: 36px;
   height: 44px;
@@ -407,6 +421,62 @@ body:has(.todo-sheet[open]) {
   background: var(--card);
   font-size: 14px;
   font-weight: 600;
+}
+
+.todo-sheet-command.wide {
+  grid-column: 1 / -1;
+}
+
+.todo-choices {
+  display: grid;
+  gap: 8px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.todo-choice {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  min-height: 52px;
+  padding: 8px 14px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: var(--card);
+  text-align: left;
+  font-size: 15px;
+  font-weight: 600;
+}
+
+.todo-choice:not(:disabled):hover {
+  background: var(--primary-soft);
+}
+
+.todo-choice:disabled {
+  color: var(--sub);
+  background: #f7f7f7;
+  cursor: default;
+}
+
+.todo-choice i {
+  flex: 0 0 auto;
+  width: 9px;
+  height: 9px;
+  border-radius: 50%;
+  background: var(--todo-color);
+}
+
+.todo-choice span {
+  flex: 1;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.todo-choice small {
+  font-size: 12px;
+  font-weight: 500;
 }
 
 .todo-sheet-command:hover {

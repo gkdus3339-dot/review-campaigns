@@ -128,6 +128,7 @@
     pencil: (s) => icon(s, '<path d="m14 5 5 5M4 20l4-.8L20 7a2.8 2.8 0 0 0-4-4L4.8 16 4 20z"/>'),
     arrow: (s) => icon(s, '<path d="M4 12h15m-6-6 6 6-6 6"/>'),
     close: (s) => icon(s, '<path d="m6 6 12 12M18 6 6 18"/>'),
+    folder: (s) => icon(s, '<path d="M3 7a2 2 0 0 1 2-2h4l2 2.5h8a2 2 0 0 1 2 2V17a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/>'),
     spark: (s) => icon(s, '<path d="M12 3v4M12 17v4M3 12h4M17 12h4M5.6 5.6l2.8 2.8M15.6 15.6l2.8 2.8M5.6 18.4l2.8-2.8M15.6 8.4l2.8-2.8"/>'),
   };
 
@@ -782,9 +783,9 @@
       const categoryTasks = tasks.filter((task) => task.categoryId === category.id);
       const items = [false, true].map((done) => {
         const ordered = categoryTasks.filter((task) => task.done === done).sort(Todo.compareTaskOrder);
-        return ordered.length ? `<div class="todo-order-group">${ordered.map((task) => todoRow(task, ordered.length > 1)).join("")}</div>` : "";
+        return ordered.length ? `<div class="todo-order-group">${ordered.map((task) => todoRow(task)).join("")}</div>` : "";
       }).join("");
-      return `<section class="todo-group" style="--todo-color:${esc(category.color)}">
+      return `<section class="todo-group" data-category-id="${esc(category.id)}" style="--todo-color:${esc(category.color)}">
         <div class="todo-category"><h3><i aria-hidden="true"></i>${esc(category.name)}</h3>
           <button type="button" class="todo-plus" data-action="todo-add" data-id="${esc(category.id)}" aria-label="${esc(category.name)} 할 일 추가" aria-expanded="${viewState.todoCategoryId === category.id}">${icons.plus(16)}</button>
         </div>${composer}${items}
@@ -801,11 +802,11 @@
     </section>`;
   }
 
-  function todoRow(task, reorderable) {
+  function todoRow(task) {
     return `<div class="todo-row${task.done ? " done" : ""}" data-todo-id="${esc(task.id)}">
       <button type="button" class="todo-check" role="checkbox" aria-checked="${task.done}" aria-label="${esc(task.title)} 완료" data-action="todo-toggle" data-id="${esc(task.id)}">${task.done ? icons.check(14) : ""}</button>
       <button type="button" id="todo-row-${esc(task.id)}" class="todo-title" data-action="todo-menu" data-id="${esc(task.id)}" aria-haspopup="dialog">${esc(task.title)}${task.deadline ? `<span class="todo-deadline">마감 ${esc(RN.formatShort(task.deadline))}</span>` : ""}</button>
-      ${reorderable ? `<button type="button" class="todo-grip" id="todo-grip-${esc(task.id)}" data-action="todo-reorder" aria-label="${esc(task.title)} 순서 변경 (위·아래 방향키)">${icon(16, '<path d="M9 5h.01M15 5h.01M9 12h.01M15 12h.01M9 19h.01M15 19h.01"/>', 3)}</button>` : ""}
+      <button type="button" class="todo-grip" id="todo-grip-${esc(task.id)}" data-action="todo-reorder" aria-label="${esc(task.title)} 위치 변경 (위·아래 방향키)">${icon(16, '<path d="M9 5h.01M15 5h.01M9 12h.01M15 12h.01M9 19h.01M15 19h.01"/>', 3)}</button>
     </div>`;
   }
 
@@ -829,12 +830,21 @@
         <label class="field"><span class="field-label">옮길 날짜</span><input id="todo-move-date" type="date" data-todo-field="workDate" name="workDate" value="${esc(draft.workDate)}" required autofocus></label>
         <div class="todo-sheet-footer"><button type="button" class="btn ghost" data-action="todo-menu" data-id="${id}">취소</button><button type="submit" class="btn primary">옮기기</button></div>
       </form>`;
+    } else if (mode === "category") {
+      const choices = categories.map((category) => {
+        const current = category.id === task.categoryId;
+        return `<li><button type="button" class="todo-choice" data-action="todo-category-move" data-id="${id}" data-category="${esc(category.id)}" style="--todo-color:${esc(category.color)}"${current ? " disabled" : ""}><i aria-hidden="true"></i><span>${esc(category.name)}</span>${current ? "<small>지금 카테고리</small>" : ""}</button></li>`;
+      }).join("");
+      actions = `<p class="field-label" id="todo-choices-label">옮길 카테고리</p>
+        <ul class="todo-choices" aria-labelledby="todo-choices-label">${choices}</ul>
+        <button type="button" class="btn ghost" data-action="todo-menu" data-id="${id}">취소</button>`;
     } else {
       actions = `<div class="todo-sheet-actions">
         <button type="button" class="todo-sheet-command" data-action="todo-edit" data-id="${id}">${icons.pencil(19)} 수정하기</button>
         <button type="button" class="todo-sheet-command danger-text" data-action="todo-delete" data-id="${id}">${icons.trash(19)} 삭제하기</button>
         <button type="button" class="todo-sheet-command" data-action="todo-tomorrow" data-id="${id}">${icons.arrow(19)} 내일 하기</button>
         <button type="button" class="todo-sheet-command" data-action="todo-move" data-id="${id}">${icons.calendar(19)} 다른 날 하기</button>
+        <button type="button" class="todo-sheet-command wide" data-action="todo-category-choose" data-id="${id}">${icons.folder(19)} 카테고리 옮기기</button>
       </div>`;
     }
     return `<dialog id="todo-sheet" class="todo-sheet" aria-labelledby="todo-sheet-title">
@@ -1226,13 +1236,21 @@
     if (id) focusTodoRow(id);
   }
 
+  function clearTodoTarget(drag) {
+    drag.target?.removeAttribute("data-drop-side");
+    drag.group?.removeAttribute("data-drop-group");
+    drag.target = null;
+    drag.group = null;
+  }
+
   function clearTodoDrag() {
     if (!todoDrag) return;
-    const { row, target, handle, pointerId } = todoDrag;
+    const drag = todoDrag;
     todoDrag = null;
-    row.removeAttribute("data-dragging");
-    target?.removeAttribute("data-drop-side");
-    if (handle.hasPointerCapture(pointerId)) handle.releasePointerCapture(pointerId);
+    cancelAnimationFrame(drag.frame);
+    drag.row.removeAttribute("data-dragging");
+    clearTodoTarget(drag);
+    if (drag.handle.hasPointerCapture(drag.pointerId)) drag.handle.releasePointerCapture(drag.pointerId);
   }
 
   function updateTodoDrag(event) {
@@ -1242,28 +1260,67 @@
       if (Math.hypot(event.clientX - drag.x, event.clientY - drag.y) < 5) return;
       drag.started = true;
       drag.row.setAttribute("data-dragging", "");
+      drag.frame = requestAnimationFrame(scrollTodoDrag);
     }
-    const target = document.elementFromPoint(event.clientX, event.clientY)?.closest("[data-todo-id]");
-    drag.target?.removeAttribute("data-drop-side");
-    drag.target = target && target !== drag.row && target.parentElement === drag.row.parentElement ? target : null;
-    if (!drag.target) return;
-    const bounds = drag.target.getBoundingClientRect();
-    drag.after = event.clientY > bounds.top + bounds.height / 2;
-    drag.target.setAttribute("data-drop-side", drag.after ? "after" : "before");
+    drag.x = event.clientX;
+    drag.y = event.clientY;
+    findTodoTarget(drag);
   }
 
-  function reorderTodoRow(row, target, after) {
+  // Other categories can be off screen, so keep scrolling while the task is held near an edge.
+  function scrollTodoDrag(now) {
+    const drag = todoDrag;
+    if (!drag) return;
+    const elapsed = Math.min(32, now - (drag.frameTime ?? now));
+    drag.frameTime = now;
+    const edge = 90;
+    const speed = drag.y < edge ? drag.y - edge : Math.max(0, drag.y - (window.innerHeight - edge));
+    if (speed) {
+      const before = window.scrollY;
+      window.scrollBy({ top: Math.max(-0.8, Math.min(0.8, speed / 80)) * elapsed, behavior: "instant" });
+      if (window.scrollY !== before) findTodoTarget(drag);
+    }
+    drag.frame = requestAnimationFrame(scrollTodoDrag);
+  }
+
+  function findTodoTarget(drag) {
+    const { row } = drag;
+    clearTodoTarget(drag);
+    const over = document.elementFromPoint(drag.x, drag.y);
+    const group = over?.closest(".todo-group");
+    if (!group) return;
+    const target = over.closest("[data-todo-id]");
+    const moving = group !== row.closest(".todo-group");
+    if (target && target !== row && target.classList.contains("done") === row.classList.contains("done")) {
+      const bounds = target.getBoundingClientRect();
+      drag.target = target;
+      drag.after = drag.y > bounds.top + bounds.height / 2;
+      target.setAttribute("data-drop-side", drag.after ? "after" : "before");
+    }
+    if (moving) {
+      drag.group = group;
+      group.setAttribute("data-drop-group", "");
+    }
+  }
+
+  function todoCategoryName(categoryId) {
+    return Todo.categories(Todo.read()).find((category) => category.id === categoryId)?.name ?? "";
+  }
+
+  function placeTodoRow(row, group, target, after) {
     const id = row.dataset.todoId;
     try {
-      if (!Todo.reorderTask(id, target.dataset.todoId, after)) return;
+      const moved = group
+        ? Todo.moveTask(id, group.dataset.categoryId, target?.dataset.todoId, after)
+        : Todo.reorderTask(id, target.dataset.todoId, after);
+      if (!moved) return;
       scheduleSync();
       render();
-      if (todoKeyboard) {
-        document.getElementById(`todo-grip-${id}`)?.focus({ preventScroll: true });
-        showToast("할 일 순서를 바꿨어요.");
-      }
+      if (todoKeyboard) document.getElementById(`todo-grip-${id}`)?.focus({ preventScroll: !group });
+      if (group) showToast(`'${todoCategoryName(group.dataset.categoryId)}' 카테고리로 옮겼어요.`);
+      else if (todoKeyboard) showToast("할 일 순서를 바꿨어요.");
     } catch (error) {
-      showToast(error instanceof Error ? error.message : "할 일 순서를 바꾸지 못했어요.");
+      showToast(error instanceof Error ? error.message : "할 일을 옮기지 못했어요.");
     }
   }
 
@@ -1281,9 +1338,9 @@
   document.addEventListener("pointerup", (event) => {
     if (todoDrag?.pointerId !== event.pointerId) return;
     updateTodoDrag(event);
-    const { row, target, after } = todoDrag;
+    const { row, group, target, after } = todoDrag;
     clearTodoDrag();
-    if (target) reorderTodoRow(row, target, after);
+    if (group || target) placeTodoRow(row, group, target, after);
   });
   for (const type of ["pointercancel", "lostpointercapture"]) {
     document.addEventListener(type, (event) => {
@@ -1304,7 +1361,16 @@
     const row = handle.closest("[data-todo-id]");
     const down = event.key === "ArrowDown";
     const target = down ? row.nextElementSibling : row.previousElementSibling;
-    if (target) reorderTodoRow(row, target, down);
+    if (target) {
+      placeTodoRow(row, null, target, down);
+      return;
+    }
+    const category = row.closest(".todo-group");
+    const group = down ? category.nextElementSibling : category.previousElementSibling;
+    if (!group?.matches(".todo-group")) return;
+    const done = row.classList.contains("done");
+    const first = [...group.querySelectorAll("[data-todo-id]")].find((item) => item.classList.contains("done") === done);
+    placeTodoRow(row, group, down ? first : null, false);
   });
 
   function rescheduleTodo(id, workDate) {
@@ -1313,7 +1379,7 @@
     showToast(`${RN.formatShort(workDate)}로 옮겼어요.`);
   }
 
-  function todoAction(action, id) {
+  function todoAction(action, id, categoryId) {
     if (action === "todo-close") return closeTodoSheet();
     if (action === "todo-reorder") return;
     let restoreRow = false;
@@ -1345,6 +1411,17 @@
         } else if (action === "todo-move") {
           viewState.todoError = "";
           viewState.todoSheet = { id, mode: "move", draft: { workDate: task.workDate } };
+        } else if (action === "todo-category-choose") {
+          viewState.todoError = "";
+          viewState.todoSheet = { id, mode: "category" };
+        } else if (action === "todo-category-move") {
+          const moved = Todo.moveTask(id, categoryId);
+          resetTodoEditor();
+          if (moved) {
+            scheduleSync();
+            showToast(`'${todoCategoryName(categoryId)}' 카테고리로 옮겼어요.`);
+          }
+          restoreRow = true;
         } else if (action === "todo-tomorrow") {
           const tomorrow = RN.parseISO(RN.todayISO());
           tomorrow.setDate(tomorrow.getDate() + 1);
@@ -1448,7 +1525,7 @@
       return;
     }
     if (Todo && action.startsWith("todo-")) {
-      todoAction(action, target.dataset.id);
+      todoAction(action, target.dataset.id, target.dataset.category);
       return;
     }
     if (action === "reload") {

@@ -120,12 +120,30 @@
     if (from === to) return false;
     group.splice(to, 0, source);
 
+    writeOrder(data, group);
+    return true;
+  }
+
+  function writeOrder(data, group) {
     const updatedAt = group.reduce((latest, task) => Math.max(latest, (taskOrder(task)?.updatedAt ?? 0) + 1), Date.now());
-    const ranks = new Map(group.map((task, rank) => [task.id, rank]));
-    const tasks = data.tasks.map((task) => ranks.has(task.id)
-      ? { ...task, order: { rank: ranks.get(task.id), updatedAt } }
-      : task);
+    const ordered = new Map(group.map((task, rank) => [task.id, { ...task, order: { rank, updatedAt } }]));
+    const tasks = data.tasks.map((task) => ordered.get(task.id) ?? task);
     write({ ...data, tasks, sync: { ...data.sync, pending: true } });
+  }
+
+  // Without a target in the new category, the task goes to the end of its list.
+  function moveTask(sourceId, categoryId, targetId, after) {
+    const data = read();
+    const source = data.tasks.find((task) => task.id === sourceId && !task.deleted);
+    if (!source) throw new Error("이 할 일을 찾지 못했어요.");
+    if (!categories(data).some((category) => category.id === categoryId)) throw new Error("카테고리를 선택해 주세요.");
+    if (source.categoryId === categoryId) return false;
+
+    const moved = { ...source, categoryId, updatedAt: Math.max(Date.now(), source.updatedAt + 1) };
+    const group = data.tasks.filter((task) => sameTaskGroup(task, moved)).sort(compareTaskOrder);
+    const target = group.findIndex((task) => task.id === targetId);
+    group.splice(target < 0 ? group.length : target + Number(after), 0, moved);
+    writeOrder(data, group);
     return true;
   }
 
@@ -167,5 +185,5 @@
 
   const snapshot = ({ tasks, categories }) => ({ tasks, categories });
 
-  window.ReviewNotesTodo = { storageKey, read, write, normalize, merge, snapshot, categories, addCategory, saveTask, deleteTask, compareTaskOrder, reorderTask };
+  window.ReviewNotesTodo = { storageKey, read, write, normalize, merge, snapshot, categories, addCategory, saveTask, deleteTask, compareTaskOrder, reorderTask, moveTask };
 })();
