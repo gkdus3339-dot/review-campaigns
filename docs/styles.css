@@ -5,7 +5,10 @@
   --sub: #505050;
   --muted: #686868;
   --line: #e9e9e9;
-  --primary: #171717;
+  --primary: #262626;
+  --ink: #262626;
+  --outline: #cfcfcf;
+  --num-font: ui-serif, "New York", "Times New Roman", serif;
   --primary-soft: #f3f3f3;
   --visit: #4b4b4b;
   --visit-end: #686868;
@@ -20,8 +23,8 @@
   --warn-soft: #f8eedc;
   --ok: #272727;
   --ok-soft: #f0f0f0;
-  --radius: 4px;
-  --control-radius: 6px;
+  --radius: 12px;
+  --control-radius: 14px;
   --panel-radius: 18px;
   --nav-h: 68px;
   --app-width: 680px;
@@ -82,6 +85,14 @@ p {
   margin: 0;
 }
 
+/* Latin titles and digits share the diary's serif; Korean text stays in Pretendard. */
+.num {
+  font-family: var(--num-font);
+  font-size: 1.15em;
+  font-weight: 800;
+  line-height: 1;
+}
+
 .app {
   max-width: var(--app-width);
   margin: 0 auto;
@@ -114,12 +125,12 @@ select:focus-visible,
   width: 44px;
   height: 44px;
   border-radius: 50%;
-  background: var(--text);
+  background: var(--ink);
   color: var(--card);
 }
 
 .quick-action:hover {
-  background: #333;
+  background: #000;
 }
 
 .campaign-summary {
@@ -241,7 +252,12 @@ input[type="time"] {
   letter-spacing: -0.045em;
 }
 .workspace-home > .page-header h1 {
-  letter-spacing: 0;
+  color: var(--ink);
+  font-family: var(--num-font);
+  /* Serif letters look smaller, so enlarge them while keeping the line height. */
+  font-size: calc(clamp(26px, 5vw, 34px) * 1.2);
+  line-height: calc(1.45 / 1.2);
+  letter-spacing: -0.01em;
 }
 
 .page-header .sub {
@@ -283,14 +299,20 @@ input[type="time"] {
   gap: 6px;
   height: 44px;
   padding: 0 16px;
-  border-radius: var(--control-radius);
+  border-radius: 999px;
   background: var(--card);
-  border: 1px solid var(--line);
+  border: 1px solid var(--ink);
   font-weight: 600;
   white-space: nowrap;
 }
+.btn:hover:not(:disabled) {
+  background: #f4f4f4;
+}
+.btn.primary:hover:not(:disabled) {
+  background: #000;
+}
 .btn.primary {
-  background: var(--text);
+  background: var(--ink);
   border-color: transparent;
   color: var(--card);
 }
@@ -303,13 +325,11 @@ input[type="time"] {
   height: 34px;
   padding: 0 12px;
   font-size: 13px;
-  border-radius: var(--radius);
 }
 .btn.block {
   width: 100%;
   height: 52px;
   font-size: 16px;
-  border-radius: var(--radius);
 }
 .danger-text {
   color: var(--deadline) !important;
@@ -351,12 +371,12 @@ input[type="time"] {
   white-space: nowrap;
 }
 .status.s-won {
-  background: var(--primary-soft);
-  color: var(--primary);
+  background: #ffeaa6;
+  color: #634800;
 }
 .status.s-visited {
-  background: #f1f1f1;
-  color: #505050;
+  background: #cdeedb;
+  color: #1c5a3c;
 }
 .status.s-reviewed {
   background: var(--ok-soft);
@@ -426,7 +446,7 @@ input[type="time"] {
   padding: 0 14px;
   border-radius: 999px;
   background: var(--card);
-  border: 1px solid var(--line);
+  border: 1px solid var(--outline);
   font-size: 14px;
   font-weight: 600;
   color: var(--sub);
@@ -434,8 +454,8 @@ input[type="time"] {
   flex-shrink: 0;
 }
 .chip-btn.active {
-  background: var(--text);
-  border-color: var(--text);
+  background: var(--ink);
+  border-color: var(--ink);
   color: #fff;
 }
 .chip-btn.warn:not(.active) {
@@ -602,8 +622,8 @@ input[type="time"] {
 .review-toggle .box {
   width: 22px;
   height: 22px;
-  border-radius: var(--radius);
-  border: 1.5px solid #a0a0a0;
+  border-radius: 50%;
+  border: 1.5px solid #8f8f8f;
   display: inline-flex;
   align-items: center;
   justify-content: center;
@@ -639,15 +659,15 @@ input[type="time"] {
 
 .campaign-list,
 .campaign-card--panel {
-  --campaign-border: #e5e8ef;
-  --warn: #a65300;
-  --warn-soft: #fff3e2;
+  --campaign-border: var(--outline);
+  --warn: #874100;
+  --warn-soft: #ffe2c8;
 }
 
 .campaign-list .search,
 .campaign-list .select {
   border-color: var(--campaign-border);
-  border-radius: 12px;
+  border-radius: 16px;
 }
 
 .campaign-list .select {
@@ -655,7 +675,7 @@ input[type="time"] {
 }
 
 .campaign-list .chip-btn.warn:not(.active) {
-  border-color: #ffd29a;
+  border-color: #f3c094;
 }
 
 .campaign-card-stack {
@@ -664,24 +684,22 @@ input[type="time"] {
 
 /* Shared Blog campaign card styling. */
 .campaign-card--panel {
-  --ok: #087a55;
-  --ok-soft: #e4f7ef;
+  --ok: #1c6b46;
+  --ok-soft: #e0f4e8;
   --visit: #245fb6;
   --visit-end: #6744ab;
-  --sub: #5d6474;
-  color: #191c24;
+  color: var(--text);
   padding: 14px 12px 14px 16px;
   border: 1px solid var(--campaign-border);
   border-radius: var(--panel-radius);
   background: var(--card);
-  box-shadow: 0 1px 2px rgb(20 24 40 / 3%), 0 4px 16px rgb(20 24 40 / 5%);
 }
 
 .campaign-card--panel .cc-platform {
-  padding: 3px 8px;
-  border-radius: 7px;
-  background: #1e2230;
-  color: #fff;
+  padding: 2px 7px;
+  border: 1px solid var(--ink);
+  border-radius: 999px;
+  color: var(--ink);
   font-size: 12px;
   font-weight: 700;
   overflow-wrap: anywhere;
@@ -690,20 +708,6 @@ input[type="time"] {
 .campaign-card--panel .cc-category,
 .campaign-card--panel .cc-offer {
   color: var(--sub);
-}
-
-.campaign-card--panel .status.s-won {
-  background: #eeecff;
-  color: #5840bd;
-}
-
-.campaign-card--panel .status.s-visited {
-  background: #e2f6f7;
-  color: #087581;
-}
-
-.campaign-card--panel .dday.later {
-  background: #eff0f4;
 }
 
 .campaign-card--panel .cc-offer {
@@ -719,21 +723,21 @@ input[type="time"] {
 .campaign-card--panel .review-toggle.compact {
   width: 62px;
   min-height: 64px;
-  border-radius: 12px;
-  border-color: var(--campaign-border);
+  border-radius: 18px;
+  border-color: #e4e4e4;
   background: var(--card);
 }
 
 .campaign-card--panel .review-toggle.compact .box {
   width: 26px;
   height: 26px;
-  border: 2px solid #949eaf;
-  border-radius: 7px;
+  border: 1.5px solid #8f8f8f;
+  border-radius: 50%;
 }
 
 .campaign-card--panel .review-toggle.compact.on {
   background: var(--ok-soft);
-  border-color: #a2e7cc;
+  border-color: #9ed9b8;
 }
 
 .campaign-card--panel .review-toggle.compact.on .box {
@@ -827,8 +831,9 @@ input[type="time"] {
 
 }
 .tab.primary:not(.active) .tab-icon {
-  background: #f1f1f1;
-  color: #767676;
+  background: var(--card);
+  box-shadow: inset 0 0 0 1px var(--ink);
+  color: var(--ink);
 }
 
 /* search & selects */
@@ -837,7 +842,7 @@ input[type="time"] {
   align-items: center;
   gap: 8px;
   background: var(--card);
-  border: 1px solid var(--line);
+  border: 1px solid var(--outline);
   border-radius: var(--control-radius);
   padding: 0 12px;
   height: 46px;
@@ -870,9 +875,8 @@ input[type="time"] {
   padding-block: 19px 24px;
   padding-inline: clamp(18px, calc(2.5vw + 10px), 24px);
   background: var(--card);
-  border: 1px solid #e9e5e1;
+  border: 1px solid var(--ink);
   border-radius: var(--panel-radius);
-  box-shadow: 0 8px 24px rgb(28 24 20 / 7%), 0 1px 3px rgb(28 24 20 / 3%);
 }
 
 /* calendar */
@@ -884,10 +888,11 @@ input[type="time"] {
   padding: 0 0 8px;
 }
 .cal-head .icon-btn {
-  box-shadow: none;
-  background: var(--card);
   width: 36px;
-  height: 38px;
+  height: 36px;
+  margin-block: 1px;
+  border: 1px solid var(--ink);
+  border-radius: 50%;
 }
 .cal-title {
   text-align: center;
@@ -931,7 +936,7 @@ input[type="time"] {
   background: #f6f6f6;
 }
 .cal-cell.selected {
-  background: #f4f4f4;
+  box-shadow: inset 0 0 0 1px var(--ink);
 }
 .cal-num {
   color: var(--calendar-weekend, var(--text));
@@ -947,7 +952,7 @@ input[type="time"] {
   align-self: center;
 }
 .cal-cell.today .cal-num {
-  background: var(--text);
+  background: var(--ink);
   color: var(--card);
 }
 .cal-events {
@@ -1114,15 +1119,6 @@ input[type="time"] {
 }
 
 /* form */
-.campaign-create {
-  --radius: 10px;
-  --control-radius: 12px;
-}
-
-.campaign-create .sticky-actions .btn {
-  border-radius: var(--control-radius);
-}
-
 .paste-entry {
   display: flex;
   flex-direction: column;
@@ -1221,9 +1217,9 @@ input[type="time"] {
 input:not([type="search"]),
 textarea {
   width: 100%;
-  border: 1.5px solid var(--line);
+  border: 1.5px solid #dcdcdc;
   border-radius: var(--radius);
-  background: #f9f9f9;
+  background: var(--card);
   padding: 11px 12px;
   font-size: 16px;
   outline: none;

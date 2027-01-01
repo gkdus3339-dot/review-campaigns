@@ -333,6 +333,10 @@
     return `<div class="empty"><p class="empty-title">${esc(title)}</p>${inner || ""}</div>`;
   }
 
+  function numHtml(text) {
+    return esc(text).replace(/^[\d,]+/, '<span class="num">$&</span>');
+  }
+
   function pageHeader(title, subHtml, actionHtml) {
     const action = actionHtml || settingsButton();
     return `<header class="page-header"><div><h1>${esc(title)}</h1>${subHtml ? `<p class="sub">${subHtml}</p>` : ""}</div>${action}</header>`;
@@ -668,7 +672,7 @@
     const calendar = `<div class="calendar">
       <div class="cal-head">
         <button type="button" class="icon-btn" data-action="cal-prev" aria-label="이전 달">${icons.left(18)}</button>
-        <h2 class="cal-title" aria-label="${esc(RN.monthLabel(current))}">${month}월</h2>
+        <h2 class="cal-title" aria-label="${esc(RN.monthLabel(current))}">${numHtml(`${month}월`)}</h2>
         <button type="button" class="icon-btn" data-action="cal-next" aria-label="다음 달">${icons.right(18)}</button>
       </div>
       ${grid}
@@ -1263,7 +1267,7 @@
         const items = item.campaigns.slice().sort((a, b) => (b.amount ?? 0) - (a.amount ?? 0)).map((campaign) => `<li><a href="#/c/${encodeURIComponent(campaign.id)}"><span class="mi-name">${esc(campaign.business_name)}<span class="muted small">${esc([campaign.platform, campaign.visit_date ? `방문 ${RN.formatShort(campaign.visit_date)}` : null].filter(Boolean).join(" · "))}</span></span>${statusBadge(campaign.status)}<span class="mi-amount${campaign.amount == null ? " muted" : ""}">${campaign.amount == null ? "금액 미입력" : esc(RN.formatWon(campaign.amount))}</span></a></li>`).join("");
         return `<div class="month-row${isOpen ? " open" : ""}"><button type="button" class="month-head" data-action="month-toggle" data-key="${item.key}" aria-expanded="${isOpen ? "true" : "false"}"><span class="month-name">${esc(RN.monthLabel(item.key))}${item.key === current ? '<span class="chip">이번 달</span>' : ""}</span><span class="month-total">${esc(RN.formatWon(item.total))}</span><span class="month-count">${item.campaigns.length}건</span>${icons.down(18)}</button>${isOpen ? `<ul class="month-items">${items}</ul>` : ""}</div>`;
       }).join("")}</div>`;
-    return `<div class="stack">${pageHeader("절약 금액", "체험단으로 아낀 금액 (방문월 기준)")}<div class="summary-grid"><div class="summary savings"><span class="summary-label">${year}년 누적</span><strong class="summary-value">${esc(RN.formatWon(summary.total))}</strong><span class="summary-foot">캠페인 ${summary.count}건</span></div><div class="summary plain"><span class="summary-label">이번 달</span><strong class="summary-value">${esc(RN.formatWon(months.get(current)?.total ?? 0))}</strong><span class="summary-foot">캠페인 ${months.get(current)?.campaigns.length ?? 0}건</span></div></div><section class="card chart-card"><h2 class="section-title">최근 6개월</h2><div class="bar-chart" role="img" aria-label="최근 월별 절약 금액 막대그래프">${bars}</div></section><section class="section"><h2 class="section-title">월별 내역</h2>${rows}${missingAmount > 0 ? `<p class="muted small pad">제공 금액이 비어 있는 캠페인 ${missingAmount}건은 0원으로 계산돼요.</p>` : ""}</section></div>`;
+    return `<div class="stack">${pageHeader("절약 금액", "체험단으로 아낀 금액 (방문월 기준)")}<div class="summary-grid"><div class="summary savings"><span class="summary-label">${year}년 누적</span><strong class="summary-value">${numHtml(RN.formatWon(summary.total))}</strong><span class="summary-foot">캠페인 ${summary.count}건</span></div><div class="summary plain"><span class="summary-label">이번 달</span><strong class="summary-value">${numHtml(RN.formatWon(months.get(current)?.total ?? 0))}</strong><span class="summary-foot">캠페인 ${months.get(current)?.campaigns.length ?? 0}건</span></div></div><section class="card chart-card"><h2 class="section-title">최근 6개월</h2><div class="bar-chart" role="img" aria-label="최근 월별 절약 금액 막대그래프">${bars}</div></section><section class="section"><h2 class="section-title">월별 내역</h2>${rows}${missingAmount > 0 ? `<p class="muted small pad">제공 금액이 비어 있는 캠페인 ${missingAmount}건은 0원으로 계산돼요.</p>` : ""}</section></div>`;
   }
 
   function syncSettings() {
