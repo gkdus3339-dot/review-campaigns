@@ -680,8 +680,13 @@ input[type="time"] {
   border-color: #f3c094;
 }
 
+/* A plain list split by lines, like Later. */
 .campaign-card-stack {
-  gap: 10px;
+  gap: 0;
+  border-top: 1px solid var(--line);
+}
+.section-title:has(+ .campaign-card-stack) {
+  padding-inline: 0;
 }
 
 /* Shared Blog campaign card styling. */
@@ -691,10 +696,6 @@ input[type="time"] {
   --visit: #245fb6;
   --visit-end: #6744ab;
   color: var(--text);
-  padding: 14px 12px 14px 16px;
-  border: 1px solid var(--campaign-border);
-  border-radius: var(--panel-radius);
-  background: var(--card);
 }
 
 .cc-source {
@@ -726,6 +727,7 @@ input[type="time"] {
 .campaign-card--panel .review-toggle.compact {
   width: 62px;
   min-height: 64px;
+  margin-inline-end: -10px; /* lines the label up with the end of the line */
 }
 
 .campaign-card--panel .review-toggle.compact .box {
