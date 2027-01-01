@@ -7,13 +7,14 @@ body {
   padding-left: calc(var(--rail) + env(safe-area-inset-left));
 }
 
-body::before {
-  content: "";
+/* Installed iOS apps blur the top of the page unless a real fixed, opaque, full-width
+   element taller than 10px sits there. In that mode env(safe-area-inset-top) is 0. */
+.top-edge {
   position: fixed;
   inset: 0 0 auto;
   z-index: 14;
-  height: env(safe-area-inset-top);
-  background: var(--card);
+  height: max(12px, env(safe-area-inset-top));
+  background-color: #fff;
 }
 
 .content {
