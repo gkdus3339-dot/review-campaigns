@@ -63,15 +63,15 @@ const entry = (date: string, more = {}) => ({ date, text: "", moods: [], photos:
 
 test("an entry keeps its text, two moods, three photos, and special mark within the limits", () => {
   const { Diary, list } = device(server());
-  const text = "가".repeat(2000);
+  const text = "가".repeat(3000);
   Diary.saveEntry(entry("2027-01-01", { text, moods: ["happy", "tired"], photos: ["a", "b", "c"], special: true }));
   const [saved] = list();
-  assert.equal(saved.text.length, 2000);
+  assert.equal(saved.text.length, 3000);
   assert.deepEqual([saved.moods, saved.photos, saved.special], [["happy", "tired"], ["a", "b", "c"], true]);
 
   const before = JSON.stringify(Diary.read());
   for (const [fields, message] of [
-    [{ text: text + "나" }, /2,000자/],
+    [{ text: text + "나" }, /3,000자/],
     [{ moods: ["happy", "tired", "sad"] }, /2개/],
     [{ photos: ["a", "b", "c", "d"] }, /3장/],
     [{}, /하나는/],
@@ -161,7 +161,7 @@ test("a long diary from another app is kept whole, while new entries keep their 
   Diary.saveEntry(entry("2022-01-01", { text: "나".repeat(36000), photos: photos.slice(1) }), "cd-1");
   assert.equal(list()[0].text.length, 36000);
   assert.throws(() => Diary.saveEntry(entry("2022-01-01", { text: "나".repeat(36001) }), "cd-1"), /36,000자/);
-  assert.throws(() => Diary.saveEntry(entry("2022-01-02", { text: "가".repeat(2001) })), /2,000자/);
+  assert.throws(() => Diary.saveEntry(entry("2022-01-02", { text: "가".repeat(3001) })), /3,000자/);
   assert.throws(() => Diary.saveEntry(entry("2022-01-02", { photos: ["a", "b", "c", "d"] })), /3장/);
 });
 

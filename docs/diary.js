@@ -5,7 +5,7 @@
   const RN = window.RN;
   const storageKey = "review-notes.diary.v1";
   const draftKey = "review-notes.diary-drafts.v1";
-  const MAX_TEXT = 2000;
+  const MAX_TEXT = 3000;
   const MAX_PHOTOS = 3;
   const MAX_MOODS = 2;
   // Diaries brought in from another app can be longer than what is written here.
