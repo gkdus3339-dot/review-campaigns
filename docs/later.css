@@ -77,8 +77,18 @@
 .later-links {
   display: flex;
   flex-wrap: wrap;
+  align-items: center;
   column-gap: 14px;
-  margin: 2px 0 -8px;
+  margin-top: 4px;
+}
+
+.later-links:has(.later-link) {
+  margin: 0 0 -8px;
+}
+
+.later-date {
+  color: var(--muted);
+  font-size: 13px;
 }
 
 .later-link {

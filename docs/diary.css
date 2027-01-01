@@ -284,13 +284,16 @@
 }
 
 .diary-pen {
-  display: grid;
-  place-items: center;
-  width: 76px;
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
   height: 56px;
-  border-radius: 26px;
+  padding: 0 26px 0 22px;
+  border-radius: 28px;
   background: var(--ink);
   color: #fff;
+  font-size: 16px;
+  font-weight: 700;
 }
 
 .diary-pen:hover,

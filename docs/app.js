@@ -1008,7 +1008,7 @@
       : draft ? "쓰다 만 일기가 있어요."
         : day === state.today ? "오늘은 어떤 하루였나요?" : "이날은 아직 비어 있어요.";
     return `<header class="diary-date">${diaryDateHtml(day)}</header>
-      <div class="diary-empty"><p>${message}</p>${future ? "" : `<a class="diary-pen" id="diary-pen" href="#/diary/write?date=${day}" aria-label="${draft ? "이어서 쓰기" : "일기 쓰기"}">${icons.pencil(24)}</a>`}</div>`;
+      <div class="diary-empty"><p>${message}</p>${future ? "" : `<a class="diary-pen" id="diary-pen" href="#/diary/write?date=${day}">${icons.pencil(20)} ${draft ? "이어서 쓰기" : "추가하기"}</a>`}</div>`;
   }
 
   function diaryEntry(entry) {
@@ -1277,6 +1277,12 @@
 
   /* Later */
 
+  function laterDate(time) {
+    const date = RN.toISO(new Date(time));
+    const year = date.slice(0, 4) === state.today.slice(0, 4) ? "" : `${date.slice(0, 4)}년 `;
+    return `<time class="later-date" datetime="${date}">${year}${Number(date.slice(5, 7))}월 ${Number(date.slice(8))}일</time>`;
+  }
+
   function laterRow(item) {
     const name = Later.title(item);
     const note = item.text ? item.note : item.note.split("\n").slice(1).join(" ");
@@ -1285,7 +1291,7 @@
       ? `<button type="button" class="later-photo" data-action="diary-view" data-id="${esc(item.id)}" data-index="0" aria-label="${esc(name)} 사진 ${item.photos.length}장 보기">${diaryImg(item.photos[0], "thumb")}${item.photos.length > 1 ? `<span>${item.photos.length}</span>` : ""}</button>` : "";
     return `<li class="later-item${item.done ? " done" : ""}">
       <button type="button" class="later-check" id="later-check-${esc(item.id)}" data-action="later-done" data-id="${esc(item.id)}" role="checkbox" aria-checked="${item.done}" aria-label="${esc(name)} ${item.done ? "다시 하기" : "해냈어요"}"><span>${item.done ? icons.check(13) : ""}</span></button>
-      <div class="later-main"><a class="later-title" href="#/later/write?id=${encodeURIComponent(item.id)}"><strong>${esc(name)}</strong>${note.trim() ? `<span>${esc(note)}</span>` : ""}</a>${links ? `<div class="later-links">${links}</div>` : ""}</div>${photo}
+      <div class="later-main"><a class="later-title" href="#/later/write?id=${encodeURIComponent(item.id)}"><strong>${esc(name)}</strong>${note.trim() ? `<span>${esc(note)}</span>` : ""}</a><div class="later-links">${laterDate(item.createdAt)}${links}</div></div>${photo}
     </li>`;
   }
 
@@ -1295,7 +1301,7 @@
     const done = items.filter((item) => item.done).sort((a, b) => b.updatedAt - a.updatedAt);
     const add = `<a href="#/later/write" class="quick-action" aria-label="새로 적기">${icons.plus(20)}</a>`;
     const rows = open.length ? `<ul class="later-list">${open.map(laterRow).join("")}</ul>`
-      : `<div class="diary-empty"><p>${done.length ? "적어 둔 일을 모두 해냈어요." : "해야 할 일, 해 보고 싶은 일을<br>생각났을 때 적어 두세요."}</p><a class="diary-pen" href="#/later/write" aria-label="새로 적기">${icons.pencil(24)}</a></div>`;
+      : `<div class="diary-empty"><p>${done.length ? "적어 둔 일을 모두 해냈어요." : "해야 할 일, 해 보고 싶은 일을<br>생각났을 때 적어 두세요."}</p><a class="diary-pen" href="#/later/write">${icons.pencil(20)} 추가하기</a></div>`;
     const finished = done.length ? `<section><button type="button" id="later-finished" class="later-finished${viewState.showDone ? " open" : ""}" data-action="later-show-done" aria-expanded="${viewState.showDone}">해낸 일 ${done.length}개 ${icons.down(16)}</button>${viewState.showDone ? `<ul class="later-list">${done.map(laterRow).join("")}</ul>` : ""}</section>` : "";
     return `<div class="stack workspace-page workspace-home later">${pageHeader(TITLES.later, open.length ? `적어 둔 일 ${open.length}개` : "", add)}${rows}${finished}${diaryViewer(items)}</div>`;
   }
