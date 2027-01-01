@@ -354,6 +354,11 @@
     return status === "종료" ? "리뷰 작성 완료" : status === "취소" ? "" : status;
   }
 
+  function campaignSource({ platform, category }) {
+    const source = [platform, category].filter(Boolean).join(" · ");
+    return source ? `<span class="cc-source">${esc(source)}</span>` : "";
+  }
+
   function statusBadge(status) {
     const label = displayCampaignStatus(status);
     if (!label) return "";
@@ -391,10 +396,9 @@
     const offerHtml = (campaign.offer || campaign.amount != null)
       ? `<p class="cc-offer">${campaign.offer ? `<span class="ellipsis">${esc(campaign.offer.split("\n")[0])}</span>` : ""}${campaign.amount != null ? `<span class="cc-amount">${esc(RN.formatWon(campaign.amount))}</span>` : ""}</p>`
       : "";
-    const metadata = `${campaign.platform ? `<span class="cc-platform">${esc(campaign.platform)}</span>` : ""}${campaign.category ? `<span class="cc-category">${esc(campaign.category)}</span>` : ""}`;
     return `<div class="campaign-card campaign-card--panel">
       <a class="cc-main" href="#/c/${encodeURIComponent(campaign.id)}">
-        <div class="cc-meta">${metadata}${statusBadge(campaign.status)}</div>
+        <div class="cc-meta">${statusBadge(campaign.status)}${campaignSource(campaign)}</div>
         <p class="cc-name">${esc(campaign.business_name)}</p>${eventHtml}${offerHtml}
       </a>${reviewToggle(campaign, true)}
     </div>`;
@@ -1352,7 +1356,7 @@
     const links = (campaign.campaign_url || campaign.review_url)
       ? `<section class="card links">${campaign.campaign_url ? safeLink(campaign.campaign_url, "캠페인 페이지") : ""}${campaign.review_url ? safeLink(campaign.review_url, "작성한 리뷰") : ""}</section>`
       : "";
-    return `<div class="stack">${pageHeader("캠페인 상세", "", `<div class="row gap-sm">${backButton()}<a href="#/c/${encodeURIComponent(campaign.id)}/edit" class="btn small">수정</a></div>`)}<section class="card hero"><div class="cc-meta">${campaign.platform ? `<span class="chip platform">${esc(campaign.platform)}</span>` : ""}${campaign.category ? `<span class="cc-category">${esc(campaign.category)}</span>` : ""}${statusBadge(campaign.status)}</div><h2 class="hero-name">${esc(campaign.business_name)}</h2>${campaign.offer ? `<p class="hero-offer">${esc(campaign.offer)}</p>` : ""}${campaign.amount != null ? `<p class="hero-amount">${esc(RN.formatWon(campaign.amount))} 상당</p>` : ""}${campaign.status !== "취소" ? `<div class="hero-toggle">${reviewToggle(campaign, false)}</div>` : ""}</section><section class="card"><h3 class="card-title">진행 상태</h3><ol class="stepper">${steps}</ol></section><section class="card info">${rows.join("")}</section>${keywordBlock}${mission}${guide}${links}<button type="button" class="btn ghost danger-text" data-action="delete-campaign" data-id="${esc(campaign.id)}">${icons.trash(16)} 삭제</button></div>`;
+    return `<div class="stack">${pageHeader("캠페인 상세", "", `<div class="row gap-sm">${backButton()}<a href="#/c/${encodeURIComponent(campaign.id)}/edit" class="btn small">수정</a></div>`)}<section class="card hero"><div class="cc-meta">${statusBadge(campaign.status)}${campaignSource(campaign)}</div><h2 class="hero-name">${esc(campaign.business_name)}</h2>${campaign.offer ? `<p class="hero-offer">${esc(campaign.offer)}</p>` : ""}${campaign.amount != null ? `<p class="hero-amount">${esc(RN.formatWon(campaign.amount))} 상당</p>` : ""}${campaign.status !== "취소" ? `<div class="hero-toggle">${reviewToggle(campaign, false)}</div>` : ""}</section><section class="card"><h3 class="card-title">진행 상태</h3><ol class="stepper">${steps}</ol></section><section class="card info">${rows.join("")}</section>${keywordBlock}${mission}${guide}${links}<button type="button" class="btn ghost danger-text" data-action="delete-campaign" data-id="${esc(campaign.id)}">${icons.trash(16)} 삭제</button></div>`;
   }
 
   function showToast(message, undo) {
