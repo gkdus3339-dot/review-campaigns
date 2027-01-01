@@ -809,13 +809,22 @@
     const known = new Set(current[field].map((entry) => entry.id));
     const added = imported[field].filter((entry) => !known.has(entry.id));
     store.write({ [field]: current[field].concat(added), sync: { ...current.sync, pending: true } });
-    for (const id of new Set(added.flatMap((entry) => entry.photos ?? []))) {
+    const ids = new Set(added.flatMap((entry) => entry.photos ?? []));
+    let done = 0;
+    let missing = 0;
+    for (const id of ids) {
+      done += 1;
+      if (done % 10 === 0) showBackupStatus(`사진을 넣는 중이에요. 이 화면을 닫지 마세요. ${done.toLocaleString("ko-KR")} / ${ids.size.toLocaleString("ko-KR")}`);
       const source = photos[id];
-      if (typeof source !== "string" || !source.startsWith("data:image/jpeg;base64,") || await Diary.photos.file(id)) continue;
-      const bytes = Uint8Array.from(atob(source.slice(23)), (char) => char.charCodeAt(0));
-      await Diary.photos.store(id, bytes, "").catch(() => {});
+      if (await Diary.photos.file(id)) continue;
+      try {
+        if (!source.startsWith("data:image/jpeg;base64,")) throw new Error("사진 형식이 달라요.");
+        await Diary.photos.store(id, Uint8Array.from(atob(source.slice(23)), (char) => char.charCodeAt(0)), "");
+      } catch {
+        missing += 1;
+      }
     }
-    return added.filter((entry) => !entry.deleted).length;
+    return { count: added.filter((entry) => !entry.deleted).length, missing };
   }
 
   async function restoreBackup(file) {
@@ -853,9 +862,10 @@
         Todo.write(current);
         throw error;
       }
-      const entries = Diary ? await restoreWithPhotos(Diary, "entries", diary, backup.diaryPhotos ?? {}) : 0;
-      const ideas = Later ? await restoreWithPhotos(Later, "items", later, backup.diaryPhotos ?? {}) : 0;
-      backupStatus = `할 일 ${count.toLocaleString("ko-KR")}건 · 일기 ${entries.toLocaleString("ko-KR")}건 · 체험단 ${campaigns.toLocaleString("ko-KR")}건 · ${TITLES.later} ${ideas.toLocaleString("ko-KR")}건을 추가했어요. 이미 있는 기록은 그대로 두었어요.`;
+      const entries = Diary ? await restoreWithPhotos(Diary, "entries", diary, backup.diaryPhotos ?? {}) : { count: 0, missing: 0 };
+      const ideas = Later ? await restoreWithPhotos(Later, "items", later, backup.diaryPhotos ?? {}) : { count: 0, missing: 0 };
+      const missing = entries.missing + ideas.missing;
+      backupStatus = `할 일 ${count.toLocaleString("ko-KR")}건 · 일기 ${entries.count.toLocaleString("ko-KR")}건 · 체험단 ${campaigns.toLocaleString("ko-KR")}건 · ${TITLES.later} ${ideas.count.toLocaleString("ko-KR")}건을 추가했어요. 이미 있는 기록은 그대로 두었어요.${missing ? ` 사진 ${missing.toLocaleString("ko-KR")}장은 넣지 못했어요.` : ""}`;
       refreshSyncedData({ todo: true, diary: true, later: true });
       scheduleSync();
     } catch (error) {
@@ -992,13 +1002,24 @@
       return `<button type="button" class="${classes}" id="diary-day-${date}" data-action="cal-day" data-date="${date}" aria-pressed="${date === day}" aria-label="${esc(label)}"><span class="diary-cell-num">${Number(date.slice(8))}</span><span class="diary-tile">${tile}${special ? `<span class="diary-star">${icons.star(10)}</span>` : ""}</span></button>`;
     });
     return `<div class="diary"><header class="diary-head">
-        <h1 aria-label="${esc(RN.monthLabel(current))}"><span class="diary-num">${Number(current.slice(5))}</span><span class="diary-weekday">월</span><small>${current.slice(0, 4)}</small></h1>
+        <h1 aria-label="${esc(RN.monthLabel(current))}"><span class="diary-month" aria-hidden="true"><span class="diary-num">${Number(current.slice(5))}</span><span class="diary-weekday">월</span><small>${current.slice(0, 4)}${icons.down(14)}</small></span>${diaryMonths(current, entries)}</h1>
         <div class="diary-month-nav"><button type="button" id="diary-prev" data-action="cal-prev" aria-label="이전 달">${icons.left(18)}</button><button type="button" id="diary-next" data-action="cal-next" aria-label="다음 달">${icons.right(18)}</button></div>
       </header>
       <div class="todo-workspace">
         <section aria-label="월간 일기">${grid}<p class="diary-written">${written ? `이번 달에 ${written}일을 기록했어요.` : "이번 달 기록은 아직 없어요."}</p></section>
         <section class="diary-day">${diaryDay(day, byDate.get(day) ?? [])}</section>
       </div>${diaryViewer(entries)}</div>`;
+  }
+
+  // Lists the months that have a diary, so an old one is a tap away.
+  function diaryMonths(current, entries) {
+    const counts = new Map([[current, 0], [RN.monthKey(state.today), 0]]);
+    for (const { date } of entries) counts.set(date.slice(0, 7), (counts.get(date.slice(0, 7)) ?? 0) + 1);
+    const years = new Map();
+    for (const key of [...counts.keys()].sort().reverse()) years.set(key.slice(0, 4), (years.get(key.slice(0, 4)) ?? []).concat(key));
+    const groups = [...years].map(([year, keys]) => `<optgroup label="${year}년">${keys.map((key) =>
+      `<option value="${key}"${key === current ? " selected" : ""}>${year}년 ${Number(key.slice(5))}월${counts.get(key) ? ` · ${counts.get(key)}개` : ""}</option>`).join("")}</optgroup>`).join("");
+    return `<select id="diary-month" aria-label="다른 달로 가기">${groups}</select>`;
   }
 
   function diaryDay(day, entries) {
@@ -1019,8 +1040,8 @@
     return `<article class="diary-entry${entry.special ? " special" : ""}">
       ${entry.special ? `<p class="diary-special-tag">${icons.star(13)} 특별한 날</p>` : ""}
       <header class="diary-date">${diaryDateHtml(entry.date)}<span class="diary-entry-moods" role="img" aria-label="${esc(names.join(", "))}">${diaryMoods(entry.moods, 40)}</span></header>
-      ${photos ? `<div class="diary-photos n${entry.photos.length}">${photos}</div>` : ""}
-      ${entry.text ? `<p class="diary-text">${esc(entry.text)}</p>` : ""}
+      ${photos ? `<div class="diary-photos ${entry.photos.length > 3 ? "many" : `n${entry.photos.length}`}">${photos}</div>` : ""}
+      ${entry.text ? `<p class="diary-text">${entry.text.split(/(#[^\s#]+)/).map((part, index) => index % 2 ? `<span>${esc(part)}</span>` : esc(part)).join("")}</p>` : ""}
       <a class="diary-pill" href="#/diary/write?id=${encodeURIComponent(entry.id)}">${icons.pencil(16)} 수정하기</a>
     </article>`;
   }
@@ -1047,7 +1068,7 @@
     const base = entry ?? { date: day, text: "", moods: [], photos: [], special: false };
     const draft = Diary.readDrafts()[key];
     const { date, text, moods, photos, special } = { ...base, ...draft };
-    return { key, entry, base, date, text, moods, photos, special, restored: Boolean(draft), error: "", conflict: "", adding: false };
+    return { key, entry, base, limit: Diary.limits(entry), date, text, moods, photos, special, restored: Boolean(draft), error: "", conflict: "", adding: false };
   }
 
   const diaryFields = ({ date, text, moods, photos, special }) => ({ date, text, moods, photos, special });
@@ -1072,9 +1093,10 @@
 
   function photoSection(form, hint) {
     const photos = form.photos.map((id, index) => `<li>${diaryImg(id, "thumb", `사진 ${index + 1}`)}<button type="button" data-action="diary-photo-remove" data-id="${esc(id)}" aria-label="사진 ${index + 1} 빼기">${icons.close(14)}</button></li>`).join("");
-    const adder = form.photos.length < Diary.MAX_PHOTOS
+    const max = form.limit?.photos ?? Later.MAX_PHOTOS;
+    const adder = form.photos.length < max
       ? `<li><label class="diary-photo-add${form.adding ? " busy" : ""}">${icons.plus(20)}<span>${form.adding ? "넣는 중" : "사진"}</span><input id="diary-photo-input" type="file" accept="image/*" multiple aria-label="사진 추가"${form.adding ? " disabled" : ""}></label></li>` : "";
-    return `<section><h2>사진 <small>${form.photos.length} / ${Diary.MAX_PHOTOS}</small></h2><ul class="diary-photo-slots">${photos}${adder}</ul>${form.photos.length > 1 ? `<p class="diary-hint">${hint}</p>` : ""}</section>`;
+    return `<section><h2>사진 <small>${form.photos.length} / ${max}</small></h2><ul class="diary-photo-slots">${photos}${adder}</ul>${form.photos.length > 1 ? `<p class="diary-hint">${hint}</p>` : ""}</section>`;
   }
 
   function diaryWritePage() {
@@ -1094,8 +1116,8 @@
       ${form.conflict ? `<p class="diary-note" role="alert">${esc(form.conflict.message)} <a href="${esc(form.conflict.href)}">그날 일기 열기</a></p>` : ""}
       <section><h2>감정 <small>${form.moods.length} / ${Diary.MAX_MOODS}</small></h2><div class="diary-moods">${moods}</div></section>
       ${photoSection(form, "첫 번째 사진이 달력에 보여요.")}
-      <section><h2><label for="diary-text">기록</label> <small id="diary-count">${diaryCount(form.text.length)}</small></h2>
-        <textarea id="diary-text" maxlength="${Diary.MAX_TEXT}" placeholder="있었던 일을 한 줄만 적어도 좋아요." rows="6">${esc(form.text)}</textarea></section>
+      <section><h2><label for="diary-text">기록</label> <small id="diary-count">${diaryCount(form.text.length, form.limit.text)}</small></h2>
+        <textarea id="diary-text" maxlength="${form.limit.text}" placeholder="있었던 일을 한 줄만 적어도 좋아요." rows="6">${esc(form.text)}</textarea></section>
       <button type="button" id="diary-special" class="diary-special" role="switch" aria-checked="${form.special}" data-action="diary-special"><span class="diary-special-star">${icons.star(16)}</span><span>특별한 날로 표시하기<small>달력에서 눈에 띄게 보여요.</small></span><i aria-hidden="true"></i></button>
       ${form.error ? `<p class="form-error" role="alert">${esc(form.error)}</p>` : ""}
       <button type="submit" class="diary-save"${form.adding ? " disabled" : ""}>저장하기</button>
@@ -1166,10 +1188,11 @@
 
   async function addDiaryPhotos(files) {
     const form = viewState;
-    const room = Diary.MAX_PHOTOS - form.photos.length;
+    const max = form.limit?.photos ?? Later.MAX_PHOTOS;
+    const room = max - form.photos.length;
     const chosen = [...files].slice(0, room);
     if (!chosen.length) return;
-    let notice = files.length > room ? `사진은 ${Diary.MAX_PHOTOS}장까지라 앞의 ${room}장만 넣었어요.` : "";
+    let notice = files.length > room ? `사진은 ${max}장까지라 앞의 ${room}장만 넣었어요.` : "";
     form.adding = true;
     render();
     for (const file of chosen) {
@@ -2270,7 +2293,7 @@
     updateTodoDraft(el);
     if (el.id === "diary-text") {
       viewState.text = el.value;
-      document.getElementById("diary-count").textContent = diaryCount(el.value.length);
+      document.getElementById("diary-count").textContent = diaryCount(el.value.length, el.maxLength);
       growDiaryText();
       keepDiaryDraft();
       return;
@@ -2308,6 +2331,13 @@
     if (!(el instanceof HTMLElement)) return;
     if (el.id === "backup-file") {
       if (el.files[0]) void restoreBackup(el.files[0]);
+      return;
+    }
+    if (el.id === "diary-month") {
+      Object.assign(calendarViews.diary, { month: el.value, selected: null, viewer: null });
+      const first = Diary.list().find((entry) => entry.date.startsWith(el.value));
+      if (first) calendarViews.diary.selected = first.date;
+      render();
       return;
     }
     if (el.id === "diary-photo-input") {
@@ -2424,6 +2454,11 @@
       const results = await Promise.allSettled([Sync.sync(), Sync.syncTodos?.(), Sync.syncDiary?.(), Sync.syncLater?.()]);
       state.syncStatus = results.every(({ status }) => status === "fulfilled")
         ? "동기화 완료" : "동기화 대기 중. 연결이 되면 다시 시도해요.";
+      const left = results[2].status === "fulfilled" ? Sync.photosLeft?.() : 0;
+      if (left) {
+        state.syncStatus = `사진을 올리는 중이에요. ${left.toLocaleString("ko-KR")}장 남았어요.`;
+        syncPending = true;
+      }
       refreshSyncedData({ todo: results[1].value, diary: results[2].value, later: results[3].value });
       if (Diary && /^(diary|later)/.test(parseRoute().name)) void loadDiaryPhotos();
     } catch {

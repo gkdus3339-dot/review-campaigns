@@ -61,6 +61,38 @@
   line-height: 1.75;
 }
 
+.diary-head h1 {
+  position: relative;
+}
+
+.diary-month {
+  display: flex;
+  align-items: flex-end;
+  gap: 5px;
+}
+
+.diary-head small {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+}
+
+.diary-head select {
+  position: absolute;
+  inset: -8px -10px;
+  width: calc(100% + 20px);
+  height: calc(100% + 16px);
+  font-size: 16px;
+  opacity: 0;
+  cursor: pointer;
+}
+
+.diary-head h1:focus-within {
+  outline: 2px solid var(--ink);
+  outline-offset: 8px;
+  border-radius: 4px;
+}
+
 .diary-month-nav {
   display: flex;
   gap: 8px;
@@ -374,6 +406,14 @@
   grid-row: span 2;
 }
 
+.diary-photos.many {
+  grid-template-columns: repeat(3, 1fr);
+}
+
+.diary-photos.many button {
+  aspect-ratio: 1;
+}
+
 .diary-entry.special .diary-photos button {
   box-shadow: inset 0 0 0 3px var(--pink);
   padding: 3px;
@@ -392,6 +432,12 @@
   line-height: 1.8;
   white-space: pre-wrap;
   overflow-wrap: anywhere;
+}
+
+/* Keeps "#" on the same line as its word. */
+.diary-text span {
+  display: inline-block;
+  max-width: 100%;
 }
 
 .diary-pill {

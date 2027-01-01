@@ -235,14 +235,15 @@
     const code = RN.loadLocal().sync?.code;
     if (!store || !code) return false;
     const keys = await credentials(code, namespace);
+    const linkKey = store.format ? `${keys.accessKey}/${store.format}` : keys.accessKey;
     const initial = store.read();
-    const revision = initial.sync?.key === keys.accessKey ? initial.sync.revision : 0;
+    const revision = initial.sync?.key === linkKey ? initial.sync.revision : 0;
     let response = await request(keys, revision);
 
     for (let attempt = 0; attempt < 4; attempt++) {
       const before = store.read();
       if (RN.loadLocal().sync?.code !== code) return false;
-      const tracking = before.sync?.key === keys.accessKey ? before.sync : null;
+      const tracking = before.sync?.key === linkKey ? before.sync : null;
       const remoteRevision = response?.revision ?? 0;
       if (tracking && tracking.revision > remoteRevision) return false;
       const cloud = response?.snapshot ? store.normalize(await unpack(response.snapshot, keys)) : null;
@@ -261,9 +262,9 @@
 
       const latest = store.read();
       if (RN.loadLocal().sync?.code !== code) return false;
-      if (latest.sync?.key === keys.accessKey && latest.sync.revision > savedRevision) return false;
+      if (latest.sync?.key === linkKey && latest.sync.revision > savedRevision) return false;
       const next = store.merge(latest, agreed);
-      store.write({ ...next, sync: { key: keys.accessKey, revision: savedRevision, pending: !equal(next, agreed) } });
+      store.write({ ...next, sync: { key: linkKey, revision: savedRevision, pending: !equal(next, agreed) } });
       return !equal(store.snapshot(latest), next);
     }
     throw new Error(`${label} 동기화가 지연되고 있어요.`);
@@ -284,28 +285,39 @@
   const erased = encoder.encode("gone");
   const isErased = (bytes) => bytes.byteLength === erased.length;
 
+  const photoTurn = 10000;
+  let photosLeft = 0;
+
   // Each photo has its own row, so entries stay small and a photo is uploaded only once.
   async function syncPhotos({ photos }) {
     const code = RN.loadLocal().sync?.code;
     const rows = await photos.meta();
+    photosLeft = 0;
     if (!code) {
       for (const row of rows) if (row.removed) await photos.forget(row.id);
       return;
     }
     const { accessKey: notebook } = await credentials(code, "review-notes/diary/v1");
     const used = photos.saved();
-    for (const row of rows) {
-      if (RN.loadLocal().sync?.code !== code) return;
-      if (row.removed) {
-        if (!used.has(row.id)) await erasePhoto(code, row.id);
-        await photos.forget(row.id);
-      } else if (used.has(row.id) && row.sentTo !== notebook) {
+    const waiting = rows.filter((row) => row.removed || (used.has(row.id) && row.sentTo !== notebook));
+    const stopAt = Date.now() + photoTurn;
+    // Many photos go up a few at a time, and the rest wait for the next turn so other records are not held back.
+    const next = async () => {
+      while (waiting.length && Date.now() < stopAt && RN.loadLocal().sync?.code === code) {
+        const row = waiting.shift();
+        if (row.removed) {
+          if (!used.has(row.id)) await erasePhoto(code, row.id);
+          await photos.forget(row.id);
+          continue;
+        }
         const file = await photos.file(row.id);
         if (!file) continue;
         await putPhoto(await photoKeys(code, row.id), file.full);
         await photos.markSent(row.id, notebook);
       }
-    }
+    };
+    await Promise.all([next(), next(), next(), next()]);
+    photosLeft = waiting.length;
   }
 
   async function putPhoto(keys, bytes) {
@@ -340,5 +352,5 @@
     return true;
   }
 
-  window.ReviewNotesSync = { connect, sync, syncTodos, syncDiary, syncLater, fetchPhoto, disconnect, storageKey, pollMilliseconds };
+  window.ReviewNotesSync = { connect, sync, syncTodos, syncDiary, syncLater, fetchPhoto, photosLeft: () => photosLeft, disconnect, storageKey, pollMilliseconds };
 })();

@@ -5,9 +5,12 @@
   const RN = window.RN;
   const storageKey = "review-notes.diary.v1";
   const draftKey = "review-notes.diary-drafts.v1";
-  const MAX_TEXT = 1000;
+  const MAX_TEXT = 2000;
   const MAX_PHOTOS = 3;
   const MAX_MOODS = 2;
+  // Diaries brought in from another app can be longer than what is written here.
+  const MAX_STORED_TEXT = 50000;
+  const MAX_STORED_PHOTOS = 40;
   const validId = (value) => typeof value === "string" && /^[A-Za-z0-9_-]{1,80}$/.test(value);
 
   const eye = (x, y = 23) => `<ellipse cx="${x}" cy="${y}" rx="2.5" ry="3.7" fill="#2b2b2d"/>`;
@@ -41,9 +44,9 @@
   function normalize(data) {
     const entries = Array.isArray(data?.entries) ? data.entries.filter((row) =>
       row && validId(row.id) && Number.isSafeInteger(row.updatedAt) && (
-        row.deleted === true || (RN.isValidISO(row.date) && typeof row.text === "string" && row.text.length <= MAX_TEXT
+        row.deleted === true || (RN.isValidISO(row.date) && typeof row.text === "string" && row.text.length <= MAX_STORED_TEXT
           && Array.isArray(row.moods) && row.moods.length <= MAX_MOODS && row.moods.every(validId)
-          && Array.isArray(row.photos) && row.photos.length <= MAX_PHOTOS && row.photos.every(validId)
+          && Array.isArray(row.photos) && row.photos.length <= MAX_STORED_PHOTOS && row.photos.every(validId)
           && typeof row.special === "boolean" && Number.isSafeInteger(row.createdAt))
       )
     ) : [];
@@ -82,6 +85,12 @@
     write({ ...merge({ entries: data.entries.filter((row) => row.id !== entry.id) }, { entries: [entry] }), sync: { ...data.sync, pending: true } });
   }
 
+  // A longer entry keeps its own length when it is edited.
+  const limits = (entry) => ({
+    text: Math.max(MAX_TEXT, entry?.text.length ?? 0),
+    photos: Math.max(MAX_PHOTOS, entry?.photos.length ?? 0),
+  });
+
   function saveEntry(fields, entryId) {
     const data = read();
     const previous = entryId ? data.entries.find((entry) => entry.id === entryId && !entry.deleted) : null;
@@ -91,9 +100,10 @@
     const pictures = [...new Set(fields.photos)];
     if (!RN.isValidISO(fields.date)) throw new Error("날짜를 확인해 주세요.");
     if (fields.date > RN.todayISO()) throw new Error("일기는 오늘까지의 날짜로 쓸 수 있어요.");
-    if (text.length > MAX_TEXT) throw new Error(`일기는 ${MAX_TEXT.toLocaleString("ko-KR")}자까지 쓸 수 있어요.`);
+    const limit = limits(previous);
+    if (text.length > limit.text) throw new Error(`일기는 ${limit.text.toLocaleString("ko-KR")}자까지 쓸 수 있어요.`);
     if (selected.length > MAX_MOODS) throw new Error(`감정은 ${MAX_MOODS}개까지 고를 수 있어요.`);
-    if (pictures.length > MAX_PHOTOS) throw new Error(`사진은 ${MAX_PHOTOS}장까지 넣을 수 있어요.`);
+    if (pictures.length > limit.photos) throw new Error(`사진은 ${limit.photos}장까지 넣을 수 있어요.`);
     if (!text && !selected.length && !pictures.length) throw new Error("글, 감정, 사진 중 하나는 넣어 주세요.");
     if (data.entries.some((entry) => !entry.deleted && entry.date === fields.date && entry.id !== entryId)) {
       throw new Error("그날 일기가 이미 있어요.");
@@ -292,7 +302,9 @@
   }
 
   window.ReviewNotesDiary = {
-    storageKey, draftKey, MAX_TEXT, MAX_PHOTOS, MAX_MOODS, moods, moodById, moodFace,
+    // Raise this when older versions of the app would drop entries: each device then reads everything once more.
+    format: 2,
+    storageKey, draftKey, MAX_TEXT, MAX_PHOTOS, MAX_MOODS, limits, moods, moodById, moodFace,
     read, write, normalize, merge, snapshot, list, saveEntry, deleteEntry, readDrafts, writeDraft,
     photos: {
       add: addPhoto, store: storePhoto, file: photoFile, meta: photoMeta, markSent, forget: forgetPhoto,

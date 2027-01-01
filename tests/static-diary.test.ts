@@ -63,15 +63,15 @@ const entry = (date: string, more = {}) => ({ date, text: "", moods: [], photos:
 
 test("an entry keeps its text, two moods, three photos, and special mark within the limits", () => {
   const { Diary, list } = device(server());
-  const text = "가".repeat(1000);
+  const text = "가".repeat(2000);
   Diary.saveEntry(entry("2027-01-01", { text, moods: ["happy", "tired"], photos: ["a", "b", "c"], special: true }));
   const [saved] = list();
-  assert.equal(saved.text.length, 1000);
+  assert.equal(saved.text.length, 2000);
   assert.deepEqual([saved.moods, saved.photos, saved.special], [["happy", "tired"], ["a", "b", "c"], true]);
 
   const before = JSON.stringify(Diary.read());
   for (const [fields, message] of [
-    [{ text: text + "나" }, /1,000자/],
+    [{ text: text + "나" }, /2,000자/],
     [{ moods: ["happy", "tired", "sad"] }, /2개/],
     [{ photos: ["a", "b", "c", "d"] }, /3장/],
     [{}, /하나는/],
@@ -149,4 +149,51 @@ test("deleting an entry erases its uploaded photo and the deletion reaches the o
   await mac.sync.syncDiary();
   assert.deepEqual(mac.list(), []);
   assert.equal(await mac.sync.fetchPhoto("photo1"), false);
+});
+
+test("a long diary from another app is kept whole, while new entries keep their limits", () => {
+  const { Diary, list } = device(server());
+  const photos = Array.from({ length: 15 }, (_, index) => `p${index}`);
+  const row = { id: "cd-1", date: "2022-01-01", text: "가".repeat(36000), moods: [], photos, special: false, createdAt: 1, updatedAt: 1 };
+  assert.equal(Diary.normalize({ entries: [row] }).entries.length, 1);
+  Diary.write({ entries: [row] });
+
+  Diary.saveEntry(entry("2022-01-01", { text: "나".repeat(36000), photos: photos.slice(1) }), "cd-1");
+  assert.equal(list()[0].text.length, 36000);
+  assert.throws(() => Diary.saveEntry(entry("2022-01-01", { text: "나".repeat(36001) }), "cd-1"), /36,000자/);
+  assert.throws(() => Diary.saveEntry(entry("2022-01-02", { text: "가".repeat(2001) })), /2,000자/);
+  assert.throws(() => Diary.saveEntry(entry("2022-01-02", { photos: ["a", "b", "c", "d"] })), /3장/);
+});
+
+test("a device that read the diary with an older version reads everything again", async () => {
+  const cloud = server();
+  const mac = device(cloud);
+  await mac.sync.connect("");
+  mac.Diary.write({ entries: [{ id: "cd-1", date: "2022-01-01", text: "가".repeat(3000), moods: [], photos: [], special: false, createdAt: 1, updatedAt: 1 }], sync: { pending: true } });
+  await mac.sync.syncDiary();
+
+  const phone = device(cloud);
+  await phone.sync.connect(mac.code());
+  await phone.sync.syncDiary();
+  // The older version dropped the long entry but remembered the same revision, without the format mark.
+  const { sync } = phone.Diary.read();
+  phone.Diary.write({ entries: [], sync: { ...sync, key: sync.key.split("/")[0] } });
+  await phone.sync.syncDiary();
+  assert.equal(phone.list()[0].text.length, 3000);
+});
+
+test("many photos are all uploaded once", async () => {
+  const cloud = server();
+  const mac = device(cloud);
+  await mac.sync.connect("");
+  const ids = Array.from({ length: 60 }, (_, index) => `many${index}`);
+  ids.forEach((id, index) => mac.take(id, [255, 216, index, 1, 2, 3]));
+  mac.Diary.write({ entries: [{ id: "cd-1", date: "2022-01-01", text: "", moods: [], photos: ids.slice(0, 40), special: false, createdAt: 1, updatedAt: 1 },
+    { id: "cd-2", date: "2022-01-02", text: "", moods: [], photos: ids.slice(40), special: false, createdAt: 1, updatedAt: 1 }], sync: { pending: true } });
+  await mac.sync.syncDiary();
+  assert.equal(mac.sync.photosLeft(), 0);
+  assert.ok([...mac.meta.values()].every((row) => row.sentTo));
+  const writes = cloud.writes();
+  await mac.sync.syncDiary();
+  assert.equal(cloud.writes(), writes);
 });
