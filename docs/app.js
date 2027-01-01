@@ -1,4 +1,4 @@
-/* 체험단 노트 — GitHub Pages interface. */
+/* Dream — GitHub Pages interface. */
 (function () {
   "use strict";
 
@@ -272,7 +272,7 @@
       nav.hidden = workspace !== "blog";
       nav.innerHTML = nav.hidden ? "" : navHtml(route);
       if (workspace === "diary" || workspace === "later") afterDiaryRender();
-      document.title = TITLES[route.name] || "체험단 노트";
+      document.title = TITLES[route.name] || "Dream";
       if (routeChanged) window.scrollTo(0, 0);
       if (routeChanged && route.name === "later-write" && !viewState.item) document.getElementById("later-text")?.focus();
       if (focusId) {
@@ -787,6 +787,7 @@
 
   async function downloadBackup() {
     const { campaigns, platforms } = RN.loadLocal();
+    // The format keeps its first name so that older backup files still open.
     const backup = { format: "todo-blog-backup", version: 1, campaigns, platforms, todo: Todo.snapshot(Todo.read()) };
     if (Diary) backup.diary = Diary.snapshot(Diary.read());
     if (Later) backup.later = Later.snapshot(Later.read());
@@ -795,7 +796,7 @@
     const url = URL.createObjectURL(new Blob([JSON.stringify(backup).slice(0, -1), ',"diaryPhotos":{', ...parts, "}}"], { type: "application/json" }));
     const link = document.createElement("a");
     link.href = url;
-    link.download = `todo-blog-backup-${RN.todayISO()}.json`;
+    link.download = `dream-backup-${RN.todayISO()}.json`;
     document.body.append(link);
     link.click();
     link.remove();
@@ -824,7 +825,7 @@
       if (backup?.format !== "todo-blog-backup" || backup.version !== 1 ||
           !Array.isArray(backup.campaigns) || !Array.isArray(backup.platforms) ||
           !Array.isArray(backup.todo?.tasks) || !Array.isArray(backup.todo?.categories)) {
-        throw new Error("Todo · Blog에서 내려받은 백업 파일을 선택해 주세요.");
+        throw new Error("Dream에서 내려받은 백업 파일을 선택해 주세요.");
       }
       const imported = Todo.normalize(backup.todo);
       if (imported.tasks.length !== backup.todo.tasks.length || imported.categories.length !== backup.todo.categories.length) {

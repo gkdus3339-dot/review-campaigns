@@ -1,6 +1,6 @@
 # review-campaigns
 
-## Todo · Blog 배포
+## Dream 배포
 
 홈 화면에 설치된 웹앱은 [GitHub Pages 주소](https://gkdus3339-dot.github.io/review-campaigns/)를 사용합니다. 배포 파일은 `main` 브랜치의 `docs/`에 있습니다.
 
