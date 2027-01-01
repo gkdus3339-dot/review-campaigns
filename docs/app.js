@@ -6,6 +6,7 @@
   const Sync = window.ReviewNotesSync;
   const Todo = window.ReviewNotesTodo;
   const Diary = window.ReviewNotesDiary;
+  const Later = Diary && window.ReviewNotesLater;
   const ImageReader = window.ReviewNotesImageReader;
   const workspaceNav = document.getElementById("workspace-nav");
   const view = document.getElementById("view");
@@ -52,6 +53,8 @@
     "todo-settings": "할 일 설정",
     diary: "Diary",
     "diary-write": "일기 쓰기",
+    later: "Later",
+    "later-write": "적어 두기",
     calendar: "캘린더",
     stats: "절약 금액",
     settings: "설정",
@@ -78,6 +81,7 @@
     calendar: { month: null, selected: null },
     todo: { month: null, selected: null },
     diary: { month: null, selected: null },
+    later: { viewer: null, showDone: false },
   };
   let syncTimer;
   let syncPending = false;
@@ -179,6 +183,9 @@
     if (parts[0] === "diary" && Diary) {
       return { name: parts[1] === "write" ? "diary-write" : "diary", path, params, id: null };
     }
+    if (parts[0] === "later" && Later) {
+      return { name: parts[1] === "write" ? "later-write" : "later", path, params, id: null };
+    }
     if (parts[0] === "calendar") return { name: "calendar", path, params, id: null };
     if (parts[0] === "list") return { name: "list", path, params, id: null };
     if (parts[0] === "stats") return { name: "stats", path, params, id: null };
@@ -226,8 +233,9 @@
         sort: "urgent",
       };
     }
-    if (route.name === "calendar" || route.name === "todo" || route.name === "diary") return calendarViews[route.name];
+    if (route.name === "calendar" || route.name === "todo" || route.name === "diary" || route.name === "later") return calendarViews[route.name];
     if (route.name === "diary-write") return diaryForm(route);
+    if (route.name === "later-write") return laterForm(route);
     if (route.name === "stats") return { open: null };
     if (route.name === "settings") return { list: state.platforms.slice(), name: "", status: null, syncCode: "", showSyncCode: false };
     if (route.name === "detail") return { copied: false, busy: false };
@@ -252,7 +260,7 @@
         viewState = freshView(parseRoute());
       }
       const route = parseRoute();
-      const workspace = route.name.startsWith("todo") ? "todo" : route.name.startsWith("diary") ? "diary" : "blog";
+      const workspace = ["todo", "diary", "later"].find((name) => route.name.startsWith(name)) ?? "blog";
       if (workspaceNav && Todo) {
         workspaceNav.hidden = false;
         workspaceNav.innerHTML = workspaceNavHtml(workspace);
@@ -263,9 +271,10 @@
       sheet?.showModal();
       nav.hidden = workspace !== "blog";
       nav.innerHTML = nav.hidden ? "" : navHtml(route);
-      if (workspace === "diary") afterDiaryRender();
+      if (workspace === "diary" || workspace === "later") afterDiaryRender();
       document.title = TITLES[route.name] || "체험단 노트";
       if (routeChanged) window.scrollTo(0, 0);
+      if (routeChanged && route.name === "later-write" && !viewState.item) document.getElementById("later-text")?.focus();
       if (focusId) {
         const el = document.getElementById(focusId);
         if (el) {
@@ -297,6 +306,8 @@
     if (route.name === "todo-settings") return todoSettingsPage();
     if (route.name === "diary") return diaryPage();
     if (route.name === "diary-write") return diaryWritePage();
+    if (route.name === "later") return laterPage();
+    if (route.name === "later-write") return laterWritePage();
     if (route.name === "calendar") return calendarPage();
     if (route.name === "stats") return statsPage();
     if (route.name === "settings") return settingsPage();
@@ -305,8 +316,8 @@
   }
 
   function workspaceNavHtml(current) {
-    return [["todo", "#/todo", "Todo"], ["diary", "#/diary", "Diary"], ["blog", "#/blog", "Blog"]]
-      .filter(([name]) => name !== "diary" || Diary)
+    return [["todo", "#/todo", "Todo"], ["diary", "#/diary", "Diary"], ["blog", "#/blog", "Blog"], ["later", "#/later", TITLES.later]]
+      .filter(([name]) => (name !== "diary" || Diary) && (name !== "later" || Later))
       .map(([name, href, label]) => `<a id="workspace-${name}" href="${href}"${name === current ? ' aria-current="page"' : ""}><span>${label}</span></a>`)
       .join("");
   }
@@ -738,7 +749,7 @@
 
   function backupSettings() {
     return `<section class="card stack-sm">
-      <h2 class="card-title">Todo · Diary · Blog 기록 백업</h2>
+      <h2 class="card-title">전체 기록 백업</h2>
       <p class="muted small">이 브라우저의 기록을 파일로 저장하거나, 다른 브라우저와 Dock 앱에서 가져올 수 있어요.</p>
       <button type="button" class="btn" data-action="backup-export">백업 파일 다운로드</button>
       <label class="field"><span class="field-label">백업 파일 가져오기</span><input id="backup-file" type="file" accept=".json,application/json"></label>
@@ -763,7 +774,7 @@
   async function diaryBackupParts() {
     const parts = [];
     let missing = 0;
-    const ids = new Set(Diary.list().flatMap((entry) => entry.photos));
+    const ids = Diary.photos.saved();
     for (const id of ids) {
       showBackupStatus(`사진을 모으는 중이에요. ${parts.length + missing + 1} / ${ids.size}`);
       let file = await Diary.photos.file(id);
@@ -778,6 +789,7 @@
     const { campaigns, platforms } = RN.loadLocal();
     const backup = { format: "todo-blog-backup", version: 1, campaigns, platforms, todo: Todo.snapshot(Todo.read()) };
     if (Diary) backup.diary = Diary.snapshot(Diary.read());
+    if (Later) backup.later = Later.snapshot(Later.read());
     const { parts, missing } = Diary ? await diaryBackupParts() : { parts: [], missing: 0 };
     showBackupStatus(missing ? `백업을 저장했어요. 사진 ${missing}장은 아직 이 기기에 없어서 빠졌어요.` : "백업을 저장했어요.");
     const url = URL.createObjectURL(new Blob([JSON.stringify(backup).slice(0, -1), ',"diaryPhotos":{', ...parts, "}}"], { type: "application/json" }));
@@ -790,11 +802,12 @@
     setTimeout(() => URL.revokeObjectURL(url), 1000);
   }
 
-  async function restoreDiary(imported, photos) {
-    const current = Diary.read();
-    const known = new Set(current.entries.map((entry) => entry.id));
-    const added = imported.entries.filter((entry) => !known.has(entry.id));
-    Diary.write({ entries: current.entries.concat(added), sync: { ...current.sync, pending: true } });
+  // Works for the diary ("entries") and the Later list ("items").
+  async function restoreWithPhotos(store, field, imported, photos) {
+    const current = store.read();
+    const known = new Set(current[field].map((entry) => entry.id));
+    const added = imported[field].filter((entry) => !known.has(entry.id));
+    store.write({ [field]: current[field].concat(added), sync: { ...current.sync, pending: true } });
     for (const id of new Set(added.flatMap((entry) => entry.photos ?? []))) {
       const source = photos[id];
       if (typeof source !== "string" || !source.startsWith("data:image/jpeg;base64,") || await Diary.photos.file(id)) continue;
@@ -819,6 +832,8 @@
       }
       const diary = Diary ? Diary.normalize(backup.diary) : { entries: [] };
       if (diary.entries.length !== (backup.diary?.entries?.length ?? 0)) throw new Error("일기 기록이 올바르지 않은 백업이에요.");
+      const later = Later ? Later.normalize(backup.later) : { items: [] };
+      if (Later && later.items.length !== (backup.later?.items?.length ?? 0)) throw new Error("Later 기록이 올바르지 않은 백업이에요.");
       const current = Todo.read();
       const merged = { ...current };
       for (const field of ["tasks", "categories"]) {
@@ -837,9 +852,10 @@
         Todo.write(current);
         throw error;
       }
-      const entries = Diary ? await restoreDiary(diary, backup.diaryPhotos ?? {}) : 0;
-      backupStatus = `할 일 ${count.toLocaleString("ko-KR")}건 · 일기 ${entries.toLocaleString("ko-KR")}건 · 체험단 ${campaigns.toLocaleString("ko-KR")}건을 추가했어요. 이미 있는 기록은 그대로 두었어요.`;
-      refreshSyncedData({ todo: true, diary: true });
+      const entries = Diary ? await restoreWithPhotos(Diary, "entries", diary, backup.diaryPhotos ?? {}) : 0;
+      const ideas = Later ? await restoreWithPhotos(Later, "items", later, backup.diaryPhotos ?? {}) : 0;
+      backupStatus = `할 일 ${count.toLocaleString("ko-KR")}건 · 일기 ${entries.toLocaleString("ko-KR")}건 · 체험단 ${campaigns.toLocaleString("ko-KR")}건 · ${TITLES.later} ${ideas.toLocaleString("ko-KR")}건을 추가했어요. 이미 있는 기록은 그대로 두었어요.`;
+      refreshSyncedData({ todo: true, diary: true, later: true });
       scheduleSync();
     } catch (error) {
       backupStatus = error instanceof SyntaxError ? "백업 파일을 읽지 못했어요." : error.message;
@@ -932,7 +948,7 @@
 
   /* Diary */
 
-  const diaryCount = (length) => `${length.toLocaleString("ko-KR")} / ${Diary.MAX_TEXT.toLocaleString("ko-KR")}`;
+  const diaryCount = (length, max = Diary.MAX_TEXT) => `${length.toLocaleString("ko-KR")} / ${max.toLocaleString("ko-KR")}`;
 
   function diaryDateHtml(date) {
     const day = RN.parseISO(date).getDay();
@@ -1036,14 +1052,28 @@
   const diaryFields = ({ date, text, moods, photos, special }) => ({ date, text, moods, photos, special });
   const diaryEmpty = (form) => !form.text.trim() && !form.moods.length && !form.photos.length && !form.special;
 
+  const laterFields = ({ text, note, links, photos }) => ({ text, note, links: links.filter((link) => link.trim()), photos });
+  const laterEmpty = (form) => !form.text.trim() && !form.note.trim() && !form.photos.length && !form.links.some((link) => link.trim());
+
+  // The Later form shares the diary's drafts and photo handling.
+  const formFields = (form) => form.later ? laterFields(form) : diaryFields(form);
+
   function keepDiaryDraft() {
-    const same = JSON.stringify(diaryFields(viewState)) === JSON.stringify(diaryFields(viewState.base));
-    const draft = same || (!viewState.entry && diaryEmpty(viewState)) ? null : diaryFields(viewState);
+    const same = JSON.stringify(formFields(viewState)) === JSON.stringify(formFields(viewState.base));
+    const empty = viewState.later ? !viewState.item && laterEmpty(viewState) : !viewState.entry && diaryEmpty(viewState);
+    const draft = same || empty ? null : formFields(viewState);
     try {
       Diary.writeDraft(viewState.key, draft);
     } catch {
       viewState.error = "이 기기의 저장 공간이 부족해요. 쓰던 글을 복사해 두세요.";
     }
+  }
+
+  function photoSection(form, hint) {
+    const photos = form.photos.map((id, index) => `<li>${diaryImg(id, "thumb", `사진 ${index + 1}`)}<button type="button" data-action="diary-photo-remove" data-id="${esc(id)}" aria-label="사진 ${index + 1} 빼기">${icons.close(14)}</button></li>`).join("");
+    const adder = form.photos.length < Diary.MAX_PHOTOS
+      ? `<li><label class="diary-photo-add${form.adding ? " busy" : ""}">${icons.plus(20)}<span>${form.adding ? "넣는 중" : "사진"}</span><input id="diary-photo-input" type="file" accept="image/*" multiple aria-label="사진 추가"${form.adding ? " disabled" : ""}></label></li>` : "";
+    return `<section><h2>사진 <small>${form.photos.length} / ${Diary.MAX_PHOTOS}</small></h2><ul class="diary-photo-slots">${photos}${adder}</ul>${form.photos.length > 1 ? `<p class="diary-hint">${hint}</p>` : ""}</section>`;
   }
 
   function diaryWritePage() {
@@ -1054,9 +1084,6 @@
       const on = form.moods.includes(mood.id);
       return `<button type="button" id="diary-mood-${mood.id}" class="diary-mood${full && !on ? " dim" : ""}" data-action="diary-mood" data-id="${mood.id}" aria-pressed="${on}">${Diary.moodFace(mood.id, 44)}<span>${mood.name}</span></button>`;
     }).join("");
-    const photos = form.photos.map((id, index) => `<li>${diaryImg(id, "thumb", `사진 ${index + 1}`)}<button type="button" data-action="diary-photo-remove" data-id="${esc(id)}" aria-label="사진 ${index + 1} 빼기">${icons.close(14)}</button></li>`).join("");
-    const adder = form.photos.length < Diary.MAX_PHOTOS
-      ? `<li><label class="diary-photo-add${form.adding ? " busy" : ""}">${icons.plus(20)}<span>${form.adding ? "넣는 중" : "사진"}</span><input id="diary-photo-input" type="file" accept="image/*" multiple aria-label="사진 추가"${form.adding ? " disabled" : ""}></label></li>` : "";
     return `<form class="diary diary-write" data-form="diary" novalidate>
       <header class="diary-write-head"><a class="icon-btn" href="#/diary" aria-label="다이어리로 돌아가기">${icons.left(22)}</a>
         ${form.entry ? `<button type="button" class="icon-btn danger-text" data-action="diary-delete" aria-label="일기 삭제">${icons.trash(19)}</button>` : ""}</header>
@@ -1065,7 +1092,7 @@
       ${form.restored ? '<p class="diary-note">쓰다 만 내용을 불러왔어요. <button type="button" data-action="diary-discard">지우고 처음부터</button></p>' : ""}
       ${form.conflict ? `<p class="diary-note" role="alert">${esc(form.conflict.message)} <a href="${esc(form.conflict.href)}">그날 일기 열기</a></p>` : ""}
       <section><h2>감정 <small>${form.moods.length} / ${Diary.MAX_MOODS}</small></h2><div class="diary-moods">${moods}</div></section>
-      <section><h2>사진 <small>${form.photos.length} / ${Diary.MAX_PHOTOS}</small></h2><ul class="diary-photo-slots">${photos}${adder}</ul>${form.photos.length > 1 ? '<p class="diary-hint">첫 번째 사진이 달력에 보여요.</p>' : ""}</section>
+      ${photoSection(form, "첫 번째 사진이 달력에 보여요.")}
       <section><h2><label for="diary-text">기록</label> <small id="diary-count">${diaryCount(form.text.length)}</small></h2>
         <textarea id="diary-text" maxlength="${Diary.MAX_TEXT}" placeholder="있었던 일을 한 줄만 적어도 좋아요." rows="6">${esc(form.text)}</textarea></section>
       <button type="button" id="diary-special" class="diary-special" role="switch" aria-checked="${form.special}" data-action="diary-special"><span class="diary-special-star">${icons.star(16)}</span><span>특별한 날로 표시하기<small>달력에서 눈에 띄게 보여요.</small></span><i aria-hidden="true"></i></button>
@@ -1075,10 +1102,10 @@
   }
 
   function growDiaryText() {
-    const box = document.getElementById("diary-text");
-    if (!box) return;
-    box.style.height = "auto";
-    box.style.height = `${box.scrollHeight + 2}px`;
+    for (const box of document.querySelectorAll(".diary-write textarea")) {
+      box.style.height = "auto";
+      box.style.height = `${box.scrollHeight + 2}px`;
+    }
   }
 
   function afterDiaryRender() {
@@ -1155,7 +1182,7 @@
     form.adding = false;
     if (notice) showToast(notice);
     if (viewState !== form) {
-      Diary.writeDraft(form.key, diaryFields(form));
+      Diary.writeDraft(form.key, formFields(form));
       return;
     }
     keepDiaryDraft();
@@ -1246,6 +1273,126 @@
     keepDiaryDraft();
     if (action === "diary-photo-remove" && !form.base.photos.includes(id)) dropDiaryPhotos([id]);
     render();
+  }
+
+  /* Later */
+
+  function laterRow(item) {
+    const name = Later.title(item);
+    const note = item.text ? item.note : item.note.split("\n").slice(1).join(" ");
+    const links = item.links.map((link) => `<a class="later-link" href="${esc(link)}" target="_blank" rel="noopener noreferrer">${icons.link(13)}<span>${esc(Later.linkName(link))}</span></a>`).join("");
+    const photo = item.photos.length
+      ? `<button type="button" class="later-photo" data-action="diary-view" data-id="${esc(item.id)}" data-index="0" aria-label="${esc(name)} 사진 ${item.photos.length}장 보기">${diaryImg(item.photos[0], "thumb")}${item.photos.length > 1 ? `<span>${item.photos.length}</span>` : ""}</button>` : "";
+    return `<li class="later-item${item.done ? " done" : ""}">
+      <button type="button" class="later-check" id="later-check-${esc(item.id)}" data-action="later-done" data-id="${esc(item.id)}" role="checkbox" aria-checked="${item.done}" aria-label="${esc(name)} ${item.done ? "다시 하기" : "해냈어요"}"><span>${item.done ? icons.check(13) : ""}</span></button>
+      <div class="later-main"><a class="later-title" href="#/later/write?id=${encodeURIComponent(item.id)}"><strong>${esc(name)}</strong>${note.trim() ? `<span>${esc(note)}</span>` : ""}</a>${links ? `<div class="later-links">${links}</div>` : ""}</div>${photo}
+    </li>`;
+  }
+
+  function laterPage() {
+    const items = Later.list();
+    const open = items.filter((item) => !item.done);
+    const done = items.filter((item) => item.done).sort((a, b) => b.updatedAt - a.updatedAt);
+    const add = `<a href="#/later/write" class="quick-action" aria-label="새로 적기">${icons.plus(20)}</a>`;
+    const rows = open.length ? `<ul class="later-list">${open.map(laterRow).join("")}</ul>`
+      : `<div class="diary-empty"><p>${done.length ? "적어 둔 일을 모두 해냈어요." : "해야 할 일, 해 보고 싶은 일을<br>생각났을 때 적어 두세요."}</p><a class="diary-pen" href="#/later/write" aria-label="새로 적기">${icons.pencil(24)}</a></div>`;
+    const finished = done.length ? `<section><button type="button" id="later-finished" class="later-finished${viewState.showDone ? " open" : ""}" data-action="later-show-done" aria-expanded="${viewState.showDone}">해낸 일 ${done.length}개 ${icons.down(16)}</button>${viewState.showDone ? `<ul class="later-list">${done.map(laterRow).join("")}</ul>` : ""}</section>` : "";
+    return `<div class="stack workspace-page workspace-home later">${pageHeader(TITLES.later, open.length ? `적어 둔 일 ${open.length}개` : "", add)}${rows}${finished}${diaryViewer(items)}</div>`;
+  }
+
+  function laterForm(route) {
+    const id = route.params.get("id");
+    const item = id ? Later.list().find((row) => row.id === id) : null;
+    if (id && !item) return { missing: true };
+    const key = `later:${item?.id ?? "new"}`;
+    const base = item ?? { text: "", note: "", links: [], photos: [] };
+    const draft = Diary.readDrafts()[key];
+    const { text, note, links, photos } = { ...base, ...draft };
+    return { later: true, key, item, base, text, note, links: links.length ? links.slice() : [""], photos, restored: Boolean(draft), error: "", adding: false };
+  }
+
+  function laterWritePage() {
+    if (viewState.missing) return `<div class="diary">${emptyBox("적어 둔 일을 찾을 수 없어요", '<a class="btn" href="#/later">목록으로</a>')}</div>`;
+    const form = viewState;
+    const links = form.links.map((link, index) => `<div class="later-link-field"><input id="later-link-${index}" type="text" inputmode="url" autocapitalize="off" autocomplete="off" spellcheck="false" maxlength="2000" value="${esc(link)}" placeholder="주소를 붙여 넣으세요" aria-label="링크 ${index + 1}">${link || form.links.length > 1 ? `<button type="button" class="icon-btn" data-action="later-link-remove" data-index="${index}" aria-label="링크 ${index + 1} 지우기">${icons.close(16)}</button>` : ""}</div>`).join("");
+    return `<form class="diary diary-write later-write" data-form="later" novalidate>
+      <header class="diary-write-head"><a class="icon-btn" href="#/later" aria-label="목록으로 돌아가기">${icons.left(22)}</a>
+        ${form.item ? `<button type="button" class="icon-btn danger-text" data-action="later-delete" aria-label="삭제">${icons.trash(19)}</button>` : ""}</header>
+      ${form.restored ? '<p class="diary-note">쓰다 만 내용을 불러왔어요. <button type="button" data-action="diary-discard">지우고 처음부터</button></p>' : ""}
+      <section><h2><label for="later-text">할 일</label> <small id="later-text-count">${diaryCount(form.text.length, Later.MAX_TEXT)}</small></h2>
+        <textarea id="later-text" class="later-text" maxlength="${Later.MAX_TEXT}" rows="1" placeholder="해야 할 일이나 해 보고 싶은 일">${esc(form.text)}</textarea></section>
+      <section><h2>링크 <small>${form.links.filter((link) => link.trim()).length} / ${Later.MAX_LINKS}</small></h2><div class="later-link-fields">${links}</div>
+        ${form.links.length < Later.MAX_LINKS ? `<button type="button" class="later-link-add" data-action="later-link-add">${icons.plus(15)} 링크 하나 더</button>` : ""}</section>
+      ${photoSection(form, "첫 번째 사진이 목록에 보여요.")}
+      <section><h2><label for="later-note">메모</label> <small id="later-note-count">${diaryCount(form.note.length, Later.MAX_NOTE)}</small></h2>
+        <textarea id="later-note" class="later-note" maxlength="${Later.MAX_NOTE}" rows="3" placeholder="왜 하고 싶은지, 필요한 것">${esc(form.note)}</textarea></section>
+      ${form.error ? `<p class="form-error" role="alert">${esc(form.error)}</p>` : ""}
+      <button type="submit" class="diary-save"${form.adding ? " disabled" : ""}>저장하기</button>
+    </form>`;
+  }
+
+  function saveLater() {
+    const form = viewState;
+    if (form.adding) return;
+    try {
+      const { removedPhotos } = Later.saveItem(laterFields(form), form.item?.id);
+      Diary.writeDraft(form.key, null);
+      dropDiaryPhotos(removedPhotos);
+      scheduleSync();
+      replaceHash("#/later");
+      showToast(form.item ? "고친 내용을 저장했어요." : "적어 두었어요.");
+    } catch (error) {
+      form.error = error instanceof Error ? error.message : "저장하지 못했어요.";
+      render();
+    }
+  }
+
+  function laterAction(action, target) {
+    const form = viewState;
+    if (action === "later-done") {
+      const item = Later.toggleItem(target.dataset.id);
+      scheduleSync();
+      render();
+      if (item) showToast(item.done ? "해낸 일로 옮겼어요." : "다시 목록에 올렸어요.");
+      return;
+    }
+    if (action === "later-show-done") {
+      form.showDone = !form.showDone;
+      return render();
+    }
+    if (action === "later-delete") {
+      if (!confirm("적어 둔 이 일을 삭제할까요? 사진도 함께 지워지고 되돌릴 수 없어요.")) return;
+      const photos = Later.deleteItem(form.item.id);
+      Diary.writeDraft(form.key, null);
+      dropDiaryPhotos([...new Set(photos.concat(form.photos))]);
+      scheduleSync();
+      replaceHash("#/later");
+      return showToast("삭제했어요.");
+    }
+    if (action === "later-link-add") {
+      form.links = form.links.concat("");
+      render();
+      return document.getElementById(`later-link-${form.links.length - 1}`)?.focus();
+    }
+    if (action === "later-link-remove") {
+      form.links = form.links.filter((link, index) => index !== Number(target.dataset.index));
+      if (!form.links.length) form.links = [""];
+      form.error = "";
+      keepDiaryDraft();
+      render();
+    }
+  }
+
+  function laterInput(el) {
+    const index = el.id.startsWith("later-link-") ? Number(el.id.slice(11)) : -1;
+    if (index >= 0) viewState.links[index] = el.value;
+    else {
+      const field = el.id.slice(6);
+      viewState[field] = el.value;
+      document.getElementById(`${el.id}-count`).textContent = diaryCount(el.value.length, el.maxLength);
+      growDiaryText();
+    }
+    keepDiaryDraft();
   }
 
   function statsPage() {
@@ -1921,6 +2068,10 @@
       diaryAction(action, target);
       return;
     }
+    if (Later && action.startsWith("later-")) {
+      laterAction(action, target);
+      return;
+    }
     if (Todo && action.startsWith("todo-")) {
       todoAction(action, target.dataset.id, target.dataset.category);
       return;
@@ -2117,6 +2268,10 @@
       keepDiaryDraft();
       return;
     }
+    if (viewState.later && el.id.startsWith("later-")) {
+      laterInput(el);
+      return;
+    }
     if (el.id === "paste-box") {
       viewState.message = el.value;
       const button = document.getElementById("parse-btn");
@@ -2189,6 +2344,11 @@
       saveDiary();
       return;
     }
+    if (form.dataset.form === "later") {
+      event.preventDefault();
+      saveLater();
+      return;
+    }
     if (form.dataset.form === "sync-join") {
       event.preventDefault();
       const code = viewState.syncCode.trim();
@@ -2217,7 +2377,7 @@
     }
   }
 
-  function refreshSyncedData({ todo = false, diary = false } = {}) {
+  function refreshSyncedData({ todo = false, diary = false, later = false } = {}) {
     const next = RN.loadLocal();
     const connectionChanged = state.sync?.code !== next.sync?.code;
     const dataChanged = JSON.stringify(state.campaigns) !== JSON.stringify(next.campaigns)
@@ -2233,8 +2393,8 @@
     if (dataChanged && route.name === "edit" && viewState.missing && findCampaign(route.id)) {
       viewState = freshView(route);
       render();
-    } else if ((dataChanged || connectionChanged || (todo && (route.name === "todo" || route.name === "todo-settings")) || (diary && route.name === "diary"))
-      && route.name !== "edit" && route.name !== "new" && route.name !== "diary-write") {
+    } else if ((dataChanged || connectionChanged || (todo && (route.name === "todo" || route.name === "todo-settings")) || (diary && route.name === "diary") || (later && route.name === "later"))
+      && route.name !== "edit" && route.name !== "new" && route.name !== "diary-write" && route.name !== "later-write") {
       render();
     }
   }
@@ -2254,11 +2414,11 @@
     state.syncBusy = true;
     paintSyncStatus();
     try {
-      const results = await Promise.allSettled([Sync.sync(), Sync.syncTodos?.(), Sync.syncDiary?.()]);
+      const results = await Promise.allSettled([Sync.sync(), Sync.syncTodos?.(), Sync.syncDiary?.(), Sync.syncLater?.()]);
       state.syncStatus = results.every(({ status }) => status === "fulfilled")
         ? "동기화 완료" : "동기화 대기 중. 연결이 되면 다시 시도해요.";
-      refreshSyncedData({ todo: results[1].value, diary: results[2].value });
-      if (Diary && parseRoute().name.startsWith("diary")) void loadDiaryPhotos();
+      refreshSyncedData({ todo: results[1].value, diary: results[2].value, later: results[3].value });
+      if (Diary && /^(diary|later)/.test(parseRoute().name)) void loadDiaryPhotos();
     } catch {
       state.syncStatus = "동기화 대기 중. 연결이 되면 다시 시도해요.";
     } finally {
@@ -2303,8 +2463,9 @@
     window.addEventListener("storage", (event) => {
       const todo = event.key === Todo?.storageKey;
       const diary = event.key === Diary?.storageKey;
-      if (event.key !== Sync.storageKey && !todo && !diary) return;
-      refreshSyncedData({ todo, diary });
+      const later = event.key === Later?.storageKey;
+      if (event.key !== Sync.storageKey && !todo && !diary && !later) return;
+      refreshSyncedData({ todo, diary, later });
       scheduleSync();
     });
     setInterval(() => {

@@ -258,8 +258,15 @@
     });
   }
 
+  // The Later list keeps its photos here too. Its storage is read directly so that they
+  // are never cleaned away when later.js could not be loaded.
+  function savedPhotos() {
+    const later = JSON.parse(localStorage.getItem("review-notes.later.v1") ?? "{}").items ?? [];
+    return new Set(list().concat(later.filter((item) => !item.deleted)).flatMap((item) => item.photos ?? []));
+  }
+
   function referencedPhotos() {
-    return new Set(list().concat(Object.values(readDrafts())).flatMap((item) => item.photos ?? []));
+    return new Set([...savedPhotos(), ...Object.values(readDrafts()).flatMap((item) => item.photos ?? [])]);
   }
 
   // The file goes now; the marker stays until sync has erased the uploaded copy.
@@ -289,7 +296,7 @@
     read, write, normalize, merge, snapshot, list, saveEntry, deleteEntry, readDrafts, writeDraft,
     photos: {
       add: addPhoto, store: storePhoto, file: photoFile, meta: photoMeta, markSent, forget: forgetPhoto,
-      remove: removePhotos, clean: cleanPhotos,
+      remove: removePhotos, clean: cleanPhotos, saved: savedPhotos,
     },
   };
 })();

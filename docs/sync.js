@@ -276,13 +276,16 @@
     return changed;
   }
 
+  // The photos of these items are uploaded by syncDiary, which looks after every photo row.
+  const syncLater = () => syncStore(window.ReviewNotesLater, "review-notes/later/v1", "Later");
+
   const photoKeys = (code, id) => credentials(code, "review-notes/diary-photo/v1/" + id);
   // Rows cannot be deleted, so a removed photo is overwritten with this short marker.
   const erased = encoder.encode("gone");
   const isErased = (bytes) => bytes.byteLength === erased.length;
 
   // Each photo has its own row, so entries stay small and a photo is uploaded only once.
-  async function syncPhotos({ photos, list }) {
+  async function syncPhotos({ photos }) {
     const code = RN.loadLocal().sync?.code;
     const rows = await photos.meta();
     if (!code) {
@@ -290,7 +293,7 @@
       return;
     }
     const { accessKey: notebook } = await credentials(code, "review-notes/diary/v1");
-    const used = new Set(list().flatMap((entry) => entry.photos));
+    const used = photos.saved();
     for (const row of rows) {
       if (RN.loadLocal().sync?.code !== code) return;
       if (row.removed) {
@@ -337,5 +340,5 @@
     return true;
   }
 
-  window.ReviewNotesSync = { connect, sync, syncTodos, syncDiary, fetchPhoto, disconnect, storageKey, pollMilliseconds };
+  window.ReviewNotesSync = { connect, sync, syncTodos, syncDiary, syncLater, fetchPhoto, disconnect, storageKey, pollMilliseconds };
 })();
