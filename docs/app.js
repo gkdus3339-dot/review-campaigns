@@ -1303,8 +1303,7 @@
 
   function laterDate(time) {
     const date = RN.toISO(new Date(time));
-    const year = date.slice(0, 4) === state.today.slice(0, 4) ? "" : `${date.slice(0, 4)}년 `;
-    return `<time class="later-date" datetime="${date}">${year}${Number(date.slice(5, 7))}월 ${Number(date.slice(8))}일</time>`;
+    return `<time class="later-date" datetime="${date}">${date.slice(0, 4)}년 ${Number(date.slice(5, 7))}월 ${Number(date.slice(8))}일</time>`;
   }
 
   function laterRow(item) {
