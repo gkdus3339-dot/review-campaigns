@@ -33,11 +33,13 @@
     return { accessKey, encryptionKey };
   }
 
-  async function encrypt(data, { encryptionKey }) {
+  function encrypt(data, keys) {
+    return seal(encoder.encode(JSON.stringify(data)), keys);
+  }
+
+  async function seal(bytes, { encryptionKey }) {
     const iv = crypto.getRandomValues(new Uint8Array(12));
-    const encrypted = new Uint8Array(await crypto.subtle.encrypt(
-      { name: "AES-GCM", iv }, encryptionKey, encoder.encode(JSON.stringify(data)),
-    ));
+    const encrypted = new Uint8Array(await crypto.subtle.encrypt({ name: "AES-GCM", iv }, encryptionKey, bytes));
     const packed = new Uint8Array(iv.length + encrypted.length);
     packed.set(iv);
     packed.set(encrypted, iv.length);
@@ -46,12 +48,15 @@
     return payload;
   }
 
-  async function unpack(payload, { encryptionKey }) {
+  async function unpack(payload, keys) {
+    return JSON.parse(decoder.decode(await unseal(payload, keys)));
+  }
+
+  function unseal(payload, { encryptionKey }) {
     const packed = decode(payload);
-    const clear = await crypto.subtle.decrypt(
+    return crypto.subtle.decrypt(
       { name: "AES-GCM", iv: packed.subarray(0, 12) }, encryptionKey, packed.subarray(12),
     );
-    return JSON.parse(decoder.decode(clear));
   }
 
   async function decrypt(payload, keys) {
@@ -71,11 +76,11 @@
     return { campaigns: sortCampaigns(campaigns), platforms: RN.parsePlatforms(data) };
   }
 
-  async function request({ accessKey }, revision, snapshot = null) {
+  async function request({ accessKey }, revision, snapshot = null, timeout = 12000) {
     const config = window.ReviewNotesSyncConfig;
     if (!config) throw new Error("동기화 저장소 연결을 준비 중이에요.");
     const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), 12000);
+    const timer = setTimeout(() => controller.abort(), timeout);
     try {
       const response = await fetch(config.url + "/rest/v1/rpc/review_notes_sync", {
         method: "POST",
@@ -224,25 +229,26 @@
     commit(RN.loadLocal(), undefined);
   }
 
-  async function syncTodos() {
-    const Todo = window.ReviewNotesTodo;
+  const syncTodos = () => syncStore(window.ReviewNotesTodo, "review-notes/todos/v1", "할 일");
+
+  async function syncStore(store, namespace, label) {
     const code = RN.loadLocal().sync?.code;
-    if (!Todo || !code) return false;
-    const keys = await credentials(code, "review-notes/todos/v1");
-    const initial = Todo.read();
+    if (!store || !code) return false;
+    const keys = await credentials(code, namespace);
+    const initial = store.read();
     const revision = initial.sync?.key === keys.accessKey ? initial.sync.revision : 0;
     let response = await request(keys, revision);
 
     for (let attempt = 0; attempt < 4; attempt++) {
-      const before = Todo.read();
+      const before = store.read();
       if (RN.loadLocal().sync?.code !== code) return false;
       const tracking = before.sync?.key === keys.accessKey ? before.sync : null;
       const remoteRevision = response?.revision ?? 0;
       if (tracking && tracking.revision > remoteRevision) return false;
-      const cloud = response?.snapshot ? Todo.normalize(await unpack(response.snapshot, keys)) : null;
-      const local = Todo.snapshot(before);
-      const agreed = cloud ? Todo.merge(local, cloud) : local;
-      if (!remoteRevision && agreed.tasks.length === 0 && agreed.categories.length === 0) return false;
+      const cloud = response?.snapshot ? store.normalize(await unpack(response.snapshot, keys)) : null;
+      const local = store.snapshot(before);
+      const agreed = cloud ? store.merge(local, cloud) : local;
+      if (!remoteRevision && Object.values(agreed).every((rows) => rows.length === 0)) return false;
       const save = cloud ? !equal(cloud, agreed) : !tracking || tracking.pending;
       let savedRevision = remoteRevision;
       if (save) {
@@ -253,15 +259,83 @@
         return false;
       }
 
-      const latest = Todo.read();
+      const latest = store.read();
       if (RN.loadLocal().sync?.code !== code) return false;
       if (latest.sync?.key === keys.accessKey && latest.sync.revision > savedRevision) return false;
-      const next = Todo.merge(latest, agreed);
-      Todo.write({ ...next, sync: { key: keys.accessKey, revision: savedRevision, pending: !equal(next, agreed) } });
-      return !equal(Todo.snapshot(latest), next);
+      const next = store.merge(latest, agreed);
+      store.write({ ...next, sync: { key: keys.accessKey, revision: savedRevision, pending: !equal(next, agreed) } });
+      return !equal(store.snapshot(latest), next);
     }
-    throw new Error("할 일 동기화가 지연되고 있어요.");
+    throw new Error(`${label} 동기화가 지연되고 있어요.`);
   }
 
-  window.ReviewNotesSync = { connect, sync, syncTodos, disconnect, storageKey, pollMilliseconds };
+  async function syncDiary() {
+    const Diary = window.ReviewNotesDiary;
+    const changed = await syncStore(Diary, "review-notes/diary/v1", "일기");
+    if (Diary) await syncPhotos(Diary);
+    return changed;
+  }
+
+  const photoKeys = (code, id) => credentials(code, "review-notes/diary-photo/v1/" + id);
+  // Rows cannot be deleted, so a removed photo is overwritten with this short marker.
+  const erased = encoder.encode("gone");
+  const isErased = (bytes) => bytes.byteLength === erased.length;
+
+  // Each photo has its own row, so entries stay small and a photo is uploaded only once.
+  async function syncPhotos({ photos, list }) {
+    const code = RN.loadLocal().sync?.code;
+    const rows = await photos.meta();
+    if (!code) {
+      for (const row of rows) if (row.removed) await photos.forget(row.id);
+      return;
+    }
+    const { accessKey: notebook } = await credentials(code, "review-notes/diary/v1");
+    const used = new Set(list().flatMap((entry) => entry.photos));
+    for (const row of rows) {
+      if (RN.loadLocal().sync?.code !== code) return;
+      if (row.removed) {
+        if (!used.has(row.id)) await erasePhoto(code, row.id);
+        await photos.forget(row.id);
+      } else if (used.has(row.id) && row.sentTo !== notebook) {
+        const file = await photos.file(row.id);
+        if (!file) continue;
+        await putPhoto(await photoKeys(code, row.id), file.full);
+        await photos.markSent(row.id, notebook);
+      }
+    }
+  }
+
+  async function putPhoto(keys, bytes) {
+    const payload = await seal(bytes, keys);
+    let result = await request(keys, 0, payload, 60000);
+    for (let attempt = 0; attempt < 3 && !result?.saved; attempt++) {
+      if (result?.snapshot && !isErased(await unseal(result.snapshot, keys))) return;
+      result = await request(keys, result?.revision ?? 0, payload, 60000);
+    }
+    if (!result?.saved) throw new Error("사진을 올리지 못했어요.");
+  }
+
+  async function erasePhoto(code, id) {
+    const keys = await photoKeys(code, id);
+    let current = await request(keys, 0, null, 60000);
+    for (let attempt = 0; attempt < 3; attempt++) {
+      if (!current || current.saved || isErased(await unseal(current.snapshot, keys))) return;
+      current = await request(keys, current.revision, await seal(erased, keys));
+    }
+  }
+
+  async function fetchPhoto(id) {
+    const code = RN.loadLocal().sync?.code;
+    if (!code) return false;
+    const keys = await photoKeys(code, id);
+    const result = await request(keys, 0, null, 60000);
+    if (!result?.snapshot) return false;
+    const bytes = await unseal(result.snapshot, keys);
+    if (isErased(bytes)) return false;
+    const { accessKey: notebook } = await credentials(code, "review-notes/diary/v1");
+    await window.ReviewNotesDiary.photos.store(id, bytes, notebook);
+    return true;
+  }
+
+  window.ReviewNotesSync = { connect, sync, syncTodos, syncDiary, fetchPhoto, disconnect, storageKey, pollMilliseconds };
 })();

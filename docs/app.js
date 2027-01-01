@@ -5,6 +5,7 @@
   const RN = window.RN;
   const Sync = window.ReviewNotesSync;
   const Todo = window.ReviewNotesTodo;
+  const Diary = window.ReviewNotesDiary;
   const ImageReader = window.ReviewNotesImageReader;
   const workspaceNav = document.getElementById("workspace-nav");
   const view = document.getElementById("view");
@@ -49,6 +50,8 @@
     list: "캠페인 목록",
     todo: "Todo",
     "todo-settings": "할 일 설정",
+    diary: "Diary",
+    "diary-write": "일기 쓰기",
     calendar: "캘린더",
     stats: "절약 금액",
     settings: "설정",
@@ -74,12 +77,15 @@
   const calendarViews = {
     calendar: { month: null, selected: null },
     todo: { month: null, selected: null },
+    diary: { month: null, selected: null },
   };
   let syncTimer;
   let syncPending = false;
   let backupStatus = "";
   let todoKeyboard = false;
   let todoDrag = null;
+  const diaryUrls = new Map();
+  const diaryLoads = new Map();
 
   function esc(value) {
     return String(value ?? "").replace(/[&<>"']/g, (ch) => ({
@@ -129,6 +135,7 @@
     arrow: (s) => icon(s, '<path d="M4 12h15m-6-6 6 6-6 6"/>'),
     close: (s) => icon(s, '<path d="m6 6 12 12M18 6 6 18"/>'),
     folder: (s) => icon(s, '<path d="M3 7a2 2 0 0 1 2-2h4l2 2.5h8a2 2 0 0 1 2 2V17a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/>'),
+    star: (s) => `<svg width="${s}" height="${s}" viewBox="0 0 24 24" fill="currentColor" stroke="currentColor" stroke-width="2.4" stroke-linejoin="round" aria-hidden="true"><path d="m12 4 2.4 5 5.5.7-4 3.8 1 5.5-4.9-2.7L7.1 19l1-5.5-4-3.8 5.5-.7z"/></svg>`,
     spark: (s) => icon(s, '<path d="M12 3v4M12 17v4M3 12h4M17 12h4M5.6 5.6l2.8 2.8M15.6 15.6l2.8 2.8M5.6 18.4l2.8-2.8M15.6 8.4l2.8-2.8"/>'),
   };
 
@@ -168,6 +175,9 @@
     if (parts[0] === "new") return { name: "new", path, params, id: null };
     if (parts[0] === "todo" && Todo) {
       return { name: parts[1] === "settings" ? "todo-settings" : "todo", path, params, id: null };
+    }
+    if (parts[0] === "diary" && Diary) {
+      return { name: parts[1] === "write" ? "diary-write" : "diary", path, params, id: null };
     }
     if (parts[0] === "calendar") return { name: "calendar", path, params, id: null };
     if (parts[0] === "list") return { name: "list", path, params, id: null };
@@ -216,7 +226,8 @@
         sort: "urgent",
       };
     }
-    if (route.name === "calendar" || route.name === "todo") return calendarViews[route.name];
+    if (route.name === "calendar" || route.name === "todo" || route.name === "diary") return calendarViews[route.name];
+    if (route.name === "diary-write") return diaryForm(route);
     if (route.name === "stats") return { open: null };
     if (route.name === "settings") return { list: state.platforms.slice(), name: "", status: null, syncCode: "", showSyncCode: false };
     if (route.name === "detail") return { copied: false, busy: false };
@@ -241,17 +252,18 @@
         viewState = freshView(parseRoute());
       }
       const route = parseRoute();
-      const todoMode = route.name === "todo" || route.name === "todo-settings";
+      const workspace = route.name.startsWith("todo") ? "todo" : route.name.startsWith("diary") ? "diary" : "blog";
       if (workspaceNav && Todo) {
         workspaceNav.hidden = false;
-        workspaceNav.innerHTML = workspaceNavHtml(todoMode);
+        workspaceNav.innerHTML = workspaceNavHtml(workspace);
       }
       view.innerHTML = pageHtml(route);
-      view.classList?.toggle("content--todo", todoMode);
+      view.classList?.toggle("content--todo", workspace !== "blog");
       const sheet = document.getElementById("todo-sheet");
       sheet?.showModal();
-      nav.hidden = todoMode;
-      nav.innerHTML = todoMode ? "" : navHtml(route);
+      nav.hidden = workspace !== "blog";
+      nav.innerHTML = nav.hidden ? "" : navHtml(route);
+      if (workspace === "diary") afterDiaryRender();
       document.title = TITLES[route.name] || "체험단 노트";
       if (routeChanged) window.scrollTo(0, 0);
       if (focusId) {
@@ -283,6 +295,8 @@
     if (route.name === "list") return listPage();
     if (route.name === "todo") return calendarPage(true);
     if (route.name === "todo-settings") return todoSettingsPage();
+    if (route.name === "diary") return diaryPage();
+    if (route.name === "diary-write") return diaryWritePage();
     if (route.name === "calendar") return calendarPage();
     if (route.name === "stats") return statsPage();
     if (route.name === "settings") return settingsPage();
@@ -290,10 +304,11 @@
     return dashboard();
   }
 
-  function workspaceNavHtml(todoMode) {
-    return `
-      <a id="workspace-todo" href="#/todo"${todoMode ? ' aria-current="page"' : ""}>Todo</a>
-      <a id="workspace-campaign" href="#/blog"${todoMode ? "" : ' aria-current="page"'}>Blog</a>`;
+  function workspaceNavHtml(current) {
+    return [["todo", "#/todo", "Todo"], ["diary", "#/diary", "Diary"], ["blog", "#/blog", "Blog"]]
+      .filter(([name]) => name !== "diary" || Diary)
+      .map(([name, href, label]) => `<a id="workspace-${name}" href="${href}"${name === current ? ' aria-current="page"' : ""}><span>${label}</span></a>`)
+      .join("");
   }
 
   function navHtml(route) {
@@ -606,6 +621,16 @@
     return `<div class="stack campaign-list">${pageHeader("캠페인 목록", `전체 ${state.campaigns.length}건`)}<div class="search">${icons.search(18)}<input id="search-q" type="search" placeholder="업체명, 지역, 키워드 검색" value="${esc(viewState.query)}" aria-label="검색"></div><div class="chips scroll" role="group" aria-label="상태 필터">${chipHtml}</div><div class="row gap"><select id="filter-platform" class="select" aria-label="체험단"><option value="">모든 체험단</option>${options}</select><select id="filter-sort" class="select" aria-label="정렬"><option value="urgent"${viewState.sort === "urgent" ? " selected" : ""}>급한 순</option><option value="recent"${viewState.sort === "recent" ? " selected" : ""}>최근 등록순</option></select></div>${list}</div>`;
   }
 
+  function calendarGrid(current, cell) {
+    const [year, month] = current.split("-").map(Number);
+    const first = new Date(year, month - 1, 1);
+    const daysInMonth = new Date(year, month, 0).getDate();
+    const cells = Array(first.getDay()).fill(null).concat(Array.from({ length: daysInMonth }, (_, index) => `${current}-${RN.pad(index + 1)}`));
+    while (cells.length % 7) cells.push(null);
+    const dows = RN.WEEKDAYS.map((name, index) => `<div class="cal-dow${index === 0 ? " sun" : index === 6 ? " sat" : ""}">${name}</div>`).join("");
+    return `<div class="cal-grid">${dows}${cells.map((date) => date ? cell(date) : '<div class="cal-blank"></div>').join("")}</div>`;
+  }
+
   function calendarPage(todoMode = false) {
     const today = state.today;
     const todoData = todoMode ? Todo.read() : null;
@@ -626,14 +651,8 @@
     }
     const current = viewState.month || RN.monthKey(today);
     const day = viewState.selected || today;
-    const [year, month] = current.split("-").map(Number);
-    const first = new Date(year, month - 1, 1);
-    const daysInMonth = new Date(year, month, 0).getDate();
-    const cells = Array(first.getDay()).fill(null).concat(Array.from({ length: daysInMonth }, (_, index) => `${current}-${RN.pad(index + 1)}`));
-    while (cells.length % 7) cells.push(null);
-    const dows = RN.WEEKDAYS.map((name, index) => `<div class="cal-dow${index === 0 ? " sun" : index === 6 ? " sat" : ""}">${name}</div>`).join("");
-    const cellHtml = cells.map((date) => {
-      if (!date) return `<div class="cal-blank"></div>`;
+    const month = Number(current.slice(5));
+    const grid = calendarGrid(current, (date) => {
       const list = byDate.get(date) || [];
       const dow = RN.parseISO(date).getDay();
       const tasks = todosByDate.get(date) ?? [];
@@ -644,7 +663,7 @@
       const summary = todoMode ? `할 일 ${tasks.length}건, 완료 ${tasks.length - remaining}건` : `체험단 일정 ${list.length}건`;
       const indicators = todoMode ? badge : campaignDateDots(list, date < today);
       return `<button type="button" class="cal-cell${date === today ? " today" : ""}${date === day ? " selected" : ""}${dow === 0 ? " sun" : dow === 6 ? " sat" : ""}" data-action="cal-day" data-date="${date}" aria-pressed="${date === day}" aria-label="${esc(RN.formatShort(date))} ${summary}"><span class="cal-num">${Number(date.slice(8))}</span>${indicators}</button>`;
-    }).join("");
+    });
     const legend = todoMode ? "" : '<div class="cal-legend"><span><i class="dot k-visit"></i> 방문</span><span><i class="dot k-visitEnd"></i> 방문 기한</span><span><i class="dot k-deadline"></i> 리뷰 마감</span></div>';
     const calendar = `<div class="calendar">
       <div class="cal-head">
@@ -652,7 +671,7 @@
         <h2 class="cal-title" aria-label="${esc(RN.monthLabel(current))}">${month}월</h2>
         <button type="button" class="icon-btn" data-action="cal-next" aria-label="다음 달">${icons.right(18)}</button>
       </div>
-      <div class="cal-grid">${dows}${cellHtml}</div>
+      ${grid}
     </div>`;
     if (todoMode) {
       const tasks = todosByDate.get(day) ?? [];
@@ -711,7 +730,7 @@
 
   function backupSettings() {
     return `<section class="card stack-sm">
-      <h2 class="card-title">Todo · Blog 기록 백업</h2>
+      <h2 class="card-title">Todo · Diary · Blog 기록 백업</h2>
       <p class="muted small">이 브라우저의 기록을 파일로 저장하거나, 다른 브라우저와 Dock 앱에서 가져올 수 있어요.</p>
       <button type="button" class="btn" data-action="backup-export">백업 파일 다운로드</button>
       <label class="field"><span class="field-label">백업 파일 가져오기</span><input id="backup-file" type="file" accept=".json,application/json"></label>
@@ -719,10 +738,41 @@
     </section>`;
   }
 
-  function downloadBackup() {
+  function showBackupStatus(message) {
+    backupStatus = message;
+    const status = document.getElementById("backup-status");
+    if (status) status.textContent = message;
+  }
+
+  const readDataUrl = (blob) => new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => resolve(reader.result);
+    reader.onerror = () => reject(reader.error);
+    reader.readAsDataURL(blob);
+  });
+
+  // Photos are added to the file one by one so a large diary never becomes one huge string.
+  async function diaryBackupParts() {
+    const parts = [];
+    let missing = 0;
+    const ids = new Set(Diary.list().flatMap((entry) => entry.photos));
+    for (const id of ids) {
+      showBackupStatus(`사진을 모으는 중이에요. ${parts.length + missing + 1} / ${ids.size}`);
+      let file = await Diary.photos.file(id);
+      if (!file && Sync && await Sync.fetchPhoto(id).catch(() => false)) file = await Diary.photos.file(id);
+      if (file) parts.push(`${parts.length ? "," : ""}${JSON.stringify(id)}:${JSON.stringify(await readDataUrl(new Blob([file.full], { type: "image/jpeg" })))}`);
+      else missing += 1;
+    }
+    return { parts, missing };
+  }
+
+  async function downloadBackup() {
     const { campaigns, platforms } = RN.loadLocal();
     const backup = { format: "todo-blog-backup", version: 1, campaigns, platforms, todo: Todo.snapshot(Todo.read()) };
-    const url = URL.createObjectURL(new Blob([JSON.stringify(backup)], { type: "application/json" }));
+    if (Diary) backup.diary = Diary.snapshot(Diary.read());
+    const { parts, missing } = Diary ? await diaryBackupParts() : { parts: [], missing: 0 };
+    showBackupStatus(missing ? `백업을 저장했어요. 사진 ${missing}장은 아직 이 기기에 없어서 빠졌어요.` : "백업을 저장했어요.");
+    const url = URL.createObjectURL(new Blob([JSON.stringify(backup).slice(0, -1), ',"diaryPhotos":{', ...parts, "}}"], { type: "application/json" }));
     const link = document.createElement("a");
     link.href = url;
     link.download = `todo-blog-backup-${RN.todayISO()}.json`;
@@ -732,9 +782,23 @@
     setTimeout(() => URL.revokeObjectURL(url), 1000);
   }
 
+  async function restoreDiary(imported, photos) {
+    const current = Diary.read();
+    const known = new Set(current.entries.map((entry) => entry.id));
+    const added = imported.entries.filter((entry) => !known.has(entry.id));
+    Diary.write({ entries: current.entries.concat(added), sync: { ...current.sync, pending: true } });
+    for (const id of new Set(added.flatMap((entry) => entry.photos ?? []))) {
+      const source = photos[id];
+      if (typeof source !== "string" || !source.startsWith("data:image/jpeg;base64,") || await Diary.photos.file(id)) continue;
+      const bytes = Uint8Array.from(atob(source.slice(23)), (char) => char.charCodeAt(0));
+      await Diary.photos.store(id, bytes, "").catch(() => {});
+    }
+    return added.filter((entry) => !entry.deleted).length;
+  }
+
   async function restoreBackup(file) {
     try {
-      if (file.size > 10_000_000) throw new Error("백업 파일이 너무 커요.");
+      if (file.size > 400_000_000) throw new Error("백업 파일이 너무 커요.");
       const backup = JSON.parse(await file.text());
       if (backup?.format !== "todo-blog-backup" || backup.version !== 1 ||
           !Array.isArray(backup.campaigns) || !Array.isArray(backup.platforms) ||
@@ -745,6 +809,8 @@
       if (imported.tasks.length !== backup.todo.tasks.length || imported.categories.length !== backup.todo.categories.length) {
         throw new Error("할 일 기록이 올바르지 않은 백업이에요.");
       }
+      const diary = Diary ? Diary.normalize(backup.diary) : { entries: [] };
+      if (diary.entries.length !== (backup.diary?.entries?.length ?? 0)) throw new Error("일기 기록이 올바르지 않은 백업이에요.");
       const current = Todo.read();
       const merged = { ...current };
       for (const field of ["tasks", "categories"]) {
@@ -763,8 +829,9 @@
         Todo.write(current);
         throw error;
       }
-      backupStatus = `할 일 ${count.toLocaleString("ko-KR")}건 · 체험단 ${campaigns.toLocaleString("ko-KR")}건을 추가했어요. 이미 있는 기록은 그대로 두었어요.`;
-      refreshSyncedData(true);
+      const entries = Diary ? await restoreDiary(diary, backup.diaryPhotos ?? {}) : 0;
+      backupStatus = `할 일 ${count.toLocaleString("ko-KR")}건 · 일기 ${entries.toLocaleString("ko-KR")}건 · 체험단 ${campaigns.toLocaleString("ko-KR")}건을 추가했어요. 이미 있는 기록은 그대로 두었어요.`;
+      refreshSyncedData({ todo: true, diary: true });
       scheduleSync();
     } catch (error) {
       backupStatus = error instanceof SyntaxError ? "백업 파일을 읽지 못했어요." : error.message;
@@ -853,6 +920,324 @@
         ${viewState.todoError ? `<p class="form-error" role="alert">${esc(viewState.todoError)}</p>` : ""}${actions}
       </div>
     </dialog>`;
+  }
+
+  /* Diary */
+
+  const diaryCount = (length) => `${length.toLocaleString("ko-KR")} / ${Diary.MAX_TEXT.toLocaleString("ko-KR")}`;
+
+  function diaryDateHtml(date) {
+    const day = RN.parseISO(date).getDay();
+    return `<span class="diary-num">${Number(date.slice(8))}</span><span class="diary-weekday">${RN.WEEKDAYS[day]}요일</span>${date === state.today ? '<span class="diary-today">오늘</span>' : ""}`;
+  }
+
+  function diaryImg(id, size, alt = "") {
+    const url = diaryUrls.get(id)?.[size];
+    return `<img data-diary-photo="${esc(id)}" data-size="${size}"${url ? ` src="${url}"` : ""} alt="${esc(alt)}" draggable="false">`;
+  }
+
+  function diaryMoods(moods, size) {
+    return moods.filter((id) => Diary.moodById.has(id)).map((id) => Diary.moodFace(id, size)).join("");
+  }
+
+  function diaryPage() {
+    const today = state.today;
+    const current = viewState.month || RN.monthKey(today);
+    const day = viewState.selected || today;
+    const entries = Diary.list();
+    const byDate = new Map();
+    for (const entry of entries) byDate.set(entry.date, (byDate.get(entry.date) ?? []).concat(entry));
+    const written = entries.filter((entry) => entry.date.startsWith(current)).length;
+    const grid = calendarGrid(current, (date) => {
+      const list = byDate.get(date) ?? [];
+      const entry = list.find((item) => item.photos.length) ?? list[0];
+      const special = list.some((item) => item.special);
+      const names = list.flatMap((item) => item.moods).map((id) => Diary.moodById.get(id)?.name).filter(Boolean);
+      const label = [`${Number(date.slice(5, 7))}월 ${Number(date.slice(8))}일`, entry ? "일기 있음" : "일기 없음", special ? "특별한 날" : "", ...names].filter(Boolean).join(", ");
+      let tile = "";
+      if (entry?.photos.length) {
+        tile = `${diaryImg(entry.photos[0], "thumb")}<span class="diary-tile-moods">${diaryMoods(entry.moods, 20)}</span>`;
+      } else if (entry?.moods.length) {
+        tile = `<span class="diary-tile-faces n${entry.moods.length}">${diaryMoods(entry.moods, 44)}</span>`;
+      } else if (entry) {
+        tile = '<span class="diary-tile-text"><i></i><i></i><i></i></span>';
+      }
+      const classes = ["diary-cell", date === today && "today", date === day && "selected", entry && "written",
+        entry?.photos.length && "photo", special && "special", date > today && "future"].filter(Boolean).join(" ");
+      return `<button type="button" class="${classes}" id="diary-day-${date}" data-action="cal-day" data-date="${date}" aria-pressed="${date === day}" aria-label="${esc(label)}"><span class="diary-cell-num">${Number(date.slice(8))}</span><span class="diary-tile">${tile}${special ? `<span class="diary-star">${icons.star(10)}</span>` : ""}</span></button>`;
+    });
+    return `<div class="diary"><header class="diary-head">
+        <h1 aria-label="${esc(RN.monthLabel(current))}"><span class="diary-num">${Number(current.slice(5))}</span><span class="diary-weekday">월</span><small>${current.slice(0, 4)}</small></h1>
+        <div class="diary-month-nav"><button type="button" id="diary-prev" data-action="cal-prev" aria-label="이전 달">${icons.left(18)}</button><button type="button" id="diary-next" data-action="cal-next" aria-label="다음 달">${icons.right(18)}</button></div>
+      </header>
+      <div class="todo-workspace">
+        <section aria-label="월간 일기">${grid}<p class="diary-written">${written ? `이번 달에 ${written}일을 기록했어요.` : "이번 달 기록은 아직 없어요."}</p></section>
+        <section class="diary-day">${diaryDay(day, byDate.get(day) ?? [])}</section>
+      </div>${diaryViewer(entries)}</div>`;
+  }
+
+  function diaryDay(day, entries) {
+    if (entries.length) return entries.map(diaryEntry).join("");
+    const draft = Diary.readDrafts()[`new:${day}`];
+    const future = day > state.today;
+    const message = future ? "아직 오지 않은 날이에요."
+      : draft ? "쓰다 만 일기가 있어요."
+        : day === state.today ? "오늘은 어떤 하루였나요?" : "이날은 아직 비어 있어요.";
+    return `<header class="diary-date">${diaryDateHtml(day)}</header>
+      <div class="diary-empty"><p>${message}</p>${future ? "" : `<a class="diary-pen" id="diary-pen" href="#/diary/write?date=${day}" aria-label="${draft ? "이어서 쓰기" : "일기 쓰기"}">${icons.pencil(24)}</a>`}</div>`;
+  }
+
+  function diaryEntry(entry) {
+    const names = entry.moods.map((id) => Diary.moodById.get(id)?.name).filter(Boolean);
+    const photos = entry.photos.map((id, index) =>
+      `<button type="button" data-action="diary-view" data-id="${esc(entry.id)}" data-index="${index}" aria-label="사진 ${index + 1} 크게 보기">${diaryImg(id, "full")}</button>`).join("");
+    return `<article class="diary-entry${entry.special ? " special" : ""}">
+      ${entry.special ? `<p class="diary-special-tag">${icons.star(13)} 특별한 날</p>` : ""}
+      <header class="diary-date">${diaryDateHtml(entry.date)}<span class="diary-entry-moods" role="img" aria-label="${esc(names.join(", "))}">${diaryMoods(entry.moods, 40)}</span></header>
+      ${photos ? `<div class="diary-photos n${entry.photos.length}">${photos}</div>` : ""}
+      ${entry.text ? `<p class="diary-text">${esc(entry.text)}</p>` : ""}
+      <a class="diary-pill" href="#/diary/write?id=${encodeURIComponent(entry.id)}">${icons.pencil(16)} 수정하기</a>
+    </article>`;
+  }
+
+  function diaryViewer(entries) {
+    const open = viewState.viewer;
+    const entry = open && entries.find((item) => item.id === open.id);
+    if (!entry?.photos.length) return "";
+    return `<dialog id="diary-viewer" class="diary-viewer" aria-label="사진 크게 보기">
+      <button type="button" class="diary-viewer-close" data-action="diary-view-close" aria-label="닫기">${icons.close(24)}</button>
+      <div class="diary-viewer-strip">${entry.photos.map((id, index) => `<div>${diaryImg(id, "full", `사진 ${index + 1}`)}</div>`).join("")}</div>
+    </dialog>`;
+  }
+
+  function diaryForm(route) {
+    const entries = Diary.list();
+    const asked = route.params.get("date");
+    const day = RN.isValidISO(asked) && asked <= RN.todayISO() ? asked : RN.todayISO();
+    const entry = route.params.get("id")
+      ? entries.find((item) => item.id === route.params.get("id"))
+      : entries.find((item) => item.date === day);
+    if (route.params.get("id") && !entry) return { missing: true };
+    const key = entry ? entry.id : `new:${day}`;
+    const base = entry ?? { date: day, text: "", moods: [], photos: [], special: false };
+    const draft = Diary.readDrafts()[key];
+    const { date, text, moods, photos, special } = { ...base, ...draft };
+    return { key, entry, base, date, text, moods, photos, special, restored: Boolean(draft), error: "", conflict: "", adding: false };
+  }
+
+  const diaryFields = ({ date, text, moods, photos, special }) => ({ date, text, moods, photos, special });
+  const diaryEmpty = (form) => !form.text.trim() && !form.moods.length && !form.photos.length && !form.special;
+
+  function keepDiaryDraft() {
+    const same = JSON.stringify(diaryFields(viewState)) === JSON.stringify(diaryFields(viewState.base));
+    const draft = same || (!viewState.entry && diaryEmpty(viewState)) ? null : diaryFields(viewState);
+    try {
+      Diary.writeDraft(viewState.key, draft);
+    } catch {
+      viewState.error = "이 기기의 저장 공간이 부족해요. 쓰던 글을 복사해 두세요.";
+    }
+  }
+
+  function diaryWritePage() {
+    if (viewState.missing) return `<div class="diary">${emptyBox("일기를 찾을 수 없어요", '<a class="btn" href="#/diary">다이어리로</a>')}</div>`;
+    const form = viewState;
+    const full = form.moods.length >= Diary.MAX_MOODS;
+    const moods = Diary.moods.map((mood) => {
+      const on = form.moods.includes(mood.id);
+      return `<button type="button" id="diary-mood-${mood.id}" class="diary-mood${full && !on ? " dim" : ""}" data-action="diary-mood" data-id="${mood.id}" aria-pressed="${on}">${Diary.moodFace(mood.id, 44)}<span>${mood.name}</span></button>`;
+    }).join("");
+    const photos = form.photos.map((id, index) => `<li>${diaryImg(id, "thumb", `사진 ${index + 1}`)}<button type="button" data-action="diary-photo-remove" data-id="${esc(id)}" aria-label="사진 ${index + 1} 빼기">${icons.close(14)}</button></li>`).join("");
+    const adder = form.photos.length < Diary.MAX_PHOTOS
+      ? `<li><label class="diary-photo-add${form.adding ? " busy" : ""}">${icons.plus(20)}<span>${form.adding ? "넣는 중" : "사진"}</span><input id="diary-photo-input" type="file" accept="image/*" multiple aria-label="사진 추가"${form.adding ? " disabled" : ""}></label></li>` : "";
+    return `<form class="diary diary-write" data-form="diary" novalidate>
+      <header class="diary-write-head"><a class="icon-btn" href="#/diary" aria-label="다이어리로 돌아가기">${icons.left(22)}</a>
+        ${form.entry ? `<button type="button" class="icon-btn danger-text" data-action="diary-delete" aria-label="일기 삭제">${icons.trash(19)}</button>` : ""}</header>
+      <label class="diary-date diary-date-edit">${diaryDateHtml(form.date)}<span class="diary-date-month">${form.date.slice(0, 4)}년 ${Number(form.date.slice(5, 7))}월 ${icons.down(16)}</span>
+        <input id="diary-date" type="date" value="${form.date}" max="${RN.todayISO()}" aria-label="일기 날짜 바꾸기" required></label>
+      ${form.restored ? '<p class="diary-note">쓰다 만 내용을 불러왔어요. <button type="button" data-action="diary-discard">지우고 처음부터</button></p>' : ""}
+      ${form.conflict ? `<p class="diary-note" role="alert">${esc(form.conflict.message)} <a href="${esc(form.conflict.href)}">그날 일기 열기</a></p>` : ""}
+      <section><h2>감정 <small>${form.moods.length} / ${Diary.MAX_MOODS}</small></h2><div class="diary-moods">${moods}</div></section>
+      <section><h2>사진 <small>${form.photos.length} / ${Diary.MAX_PHOTOS}</small></h2><ul class="diary-photo-slots">${photos}${adder}</ul>${form.photos.length > 1 ? '<p class="diary-hint">첫 번째 사진이 달력에 보여요.</p>' : ""}</section>
+      <section><h2><label for="diary-text">기록</label> <small id="diary-count">${diaryCount(form.text.length)}</small></h2>
+        <textarea id="diary-text" maxlength="${Diary.MAX_TEXT}" placeholder="있었던 일을 한 줄만 적어도 좋아요." rows="6">${esc(form.text)}</textarea></section>
+      <button type="button" id="diary-special" class="diary-special" role="switch" aria-checked="${form.special}" data-action="diary-special"><span class="diary-special-star">${icons.star(16)}</span><span>특별한 날로 표시하기<small>달력에서 눈에 띄게 보여요.</small></span><i aria-hidden="true"></i></button>
+      ${form.error ? `<p class="form-error" role="alert">${esc(form.error)}</p>` : ""}
+      <button type="submit" class="diary-save"${form.adding ? " disabled" : ""}>저장하기</button>
+    </form>`;
+  }
+
+  function growDiaryText() {
+    const box = document.getElementById("diary-text");
+    if (!box) return;
+    box.style.height = "auto";
+    box.style.height = `${box.scrollHeight + 2}px`;
+  }
+
+  function afterDiaryRender() {
+    growDiaryText();
+    const viewer = document.getElementById("diary-viewer");
+    if (viewer) {
+      viewer.showModal();
+      const strip = viewer.querySelector(".diary-viewer-strip");
+      strip.scrollLeft = strip.clientWidth * viewState.viewer.index;
+    }
+    void loadDiaryPhotos();
+  }
+
+  async function loadDiaryPhotos() {
+    const ids = [...new Set([...document.querySelectorAll("img[data-diary-photo]:not([src])")].map((img) => img.dataset.diaryPhoto))];
+    const next = async () => {
+      for (let id = ids.shift(); id; id = ids.shift()) {
+        const urls = await diaryPhotoUrls(id).catch(() => null);
+        for (const img of document.querySelectorAll(`img[data-diary-photo="${CSS.escape(id)}"]:not([src])`)) {
+          if (urls) img.src = urls[img.dataset.size];
+          else img.classList.add("missing");
+        }
+      }
+    };
+    await Promise.all([next(), next(), next()]);
+  }
+
+  function diaryPhotoUrls(id) {
+    if (diaryUrls.has(id)) return diaryUrls.get(id);
+    const loading = diaryLoads.get(id);
+    // A photo that could not be fetched is tried again with a later sync.
+    if (loading && (!loading.failedAt || Date.now() - loading.failedAt < 20000)) return loading.promise;
+    const load = { failedAt: 0 };
+    load.promise = (async () => {
+      let file = await Diary.photos.file(id);
+      if (!file && Sync && await Sync.fetchPhoto(id)) file = await Diary.photos.file(id);
+      if (!file) throw new Error("사진을 아직 받지 못했어요.");
+      const url = (bytes) => URL.createObjectURL(new Blob([bytes], { type: "image/jpeg" }));
+      const urls = { full: url(file.full), thumb: url(file.thumb) };
+      diaryUrls.set(id, urls);
+      diaryLoads.delete(id);
+      return urls;
+    })();
+    load.promise.catch(() => { load.failedAt = Date.now(); });
+    diaryLoads.set(id, load);
+    return load.promise;
+  }
+
+  function dropDiaryPhotos(ids) {
+    for (const id of ids) {
+      const urls = diaryUrls.get(id);
+      if (urls) Object.values(urls).forEach((url) => URL.revokeObjectURL(url));
+      diaryUrls.delete(id);
+    }
+    Diary.photos.remove(ids).then(scheduleSync, () => {});
+  }
+
+  async function addDiaryPhotos(files) {
+    const form = viewState;
+    const room = Diary.MAX_PHOTOS - form.photos.length;
+    const chosen = [...files].slice(0, room);
+    if (!chosen.length) return;
+    let notice = files.length > room ? `사진은 ${Diary.MAX_PHOTOS}장까지라 앞의 ${room}장만 넣었어요.` : "";
+    form.adding = true;
+    render();
+    for (const file of chosen) {
+      try {
+        const id = await Diary.photos.add(file);
+        form.photos = form.photos.concat(id);
+      } catch (error) {
+        notice = error instanceof Error && error.message ? error.message : "사진을 넣지 못했어요.";
+      }
+    }
+    form.adding = false;
+    if (notice) showToast(notice);
+    if (viewState !== form) {
+      Diary.writeDraft(form.key, diaryFields(form));
+      return;
+    }
+    keepDiaryDraft();
+    render();
+  }
+
+  function moveDiaryDate(date) {
+    const form = viewState;
+    form.conflict = "";
+    if (!RN.isValidISO(date) || date > RN.todayISO() || date === form.date) return render();
+    const other = Diary.list().find((entry) => entry.date === date && entry.id !== form.entry?.id);
+    const draft = !form.entry && Diary.readDrafts()[`new:${date}`];
+    if (other || draft) {
+      const href = `#/diary/write?date=${date}`;
+      if (!form.entry && diaryEmpty(form)) return replaceHash(href);
+      const name = `${Number(date.slice(5, 7))}월 ${Number(date.slice(8))}일`;
+      form.conflict = { href, message: other ? `${name}에는 이미 쓴 일기가 있어요.` : `${name}에는 쓰다 만 일기가 있어요.` };
+      return render();
+    }
+    form.date = date;
+    if (!form.entry) {
+      Diary.writeDraft(form.key, null);
+      form.key = `new:${date}`;
+      form.base = { ...form.base, date };
+      currentKey = `#/diary/write?date=${date}`;
+      history.replaceState(null, "", `${location.pathname}${location.search}${currentKey}`);
+    }
+    keepDiaryDraft();
+    render();
+  }
+
+  function showDiaryDay(date) {
+    Object.assign(calendarViews.diary, { selected: date, month: RN.monthKey(date), viewer: null });
+    replaceHash("#/diary");
+  }
+
+  function saveDiary() {
+    const form = viewState;
+    if (form.adding) return;
+    try {
+      const { entry, removedPhotos } = Diary.saveEntry(diaryFields(form), form.entry?.id);
+      Diary.writeDraft(form.key, null);
+      dropDiaryPhotos(removedPhotos);
+      scheduleSync();
+      showDiaryDay(entry.date);
+      showToast("일기를 저장했어요.");
+    } catch (error) {
+      form.error = error instanceof Error ? error.message : "일기를 저장하지 못했어요.";
+      render();
+    }
+  }
+
+  function diaryAction(action, target) {
+    const form = viewState;
+    const { id } = target.dataset;
+    if (action === "diary-view") {
+      form.viewer = { id, index: Number(target.dataset.index) };
+      return render();
+    }
+    if (action === "diary-view-close") {
+      form.viewer = null;
+      return render();
+    }
+    if (action === "diary-mood") {
+      if (form.moods.includes(id)) form.moods = form.moods.filter((mood) => mood !== id);
+      else if (form.moods.length < Diary.MAX_MOODS) form.moods = form.moods.concat(id);
+      else return showToast(`감정은 ${Diary.MAX_MOODS}개까지 골라요. 하나를 빼고 골라 주세요.`);
+    } else if (action === "diary-special") {
+      form.special = !form.special;
+    } else if (action === "diary-photo-remove") {
+      form.photos = form.photos.filter((photo) => photo !== id);
+    } else if (action === "diary-discard") {
+      Diary.writeDraft(form.key, null);
+      dropDiaryPhotos(form.photos.filter((photo) => !form.base.photos.includes(photo)));
+      viewState = freshView(parseRoute());
+      return render();
+    } else if (action === "diary-delete") {
+      if (!confirm("이 일기를 삭제할까요? 사진도 함께 지워지고 되돌릴 수 없어요.")) return;
+      const date = form.entry.date;
+      const photos = Diary.deleteEntry(form.entry.id);
+      Diary.writeDraft(form.key, null);
+      dropDiaryPhotos([...new Set(photos.concat(form.photos))]);
+      scheduleSync();
+      showDiaryDay(date);
+      return showToast("일기를 삭제했어요.");
+    } else return;
+    form.error = "";
+    keepDiaryDraft();
+    if (action === "diary-photo-remove" && !form.base.photos.includes(id)) dropDiaryPhotos([id]);
+    render();
   }
 
   function statsPage() {
@@ -1521,7 +1906,11 @@
     }
     const action = target.dataset.action;
     if (action === "backup-export") {
-      downloadBackup();
+      downloadBackup().catch(() => showBackupStatus("백업을 만들지 못했어요. 다시 시도해 주세요."));
+      return;
+    }
+    if (Diary && action.startsWith("diary-")) {
+      diaryAction(action, target);
       return;
     }
     if (Todo && action.startsWith("todo-")) {
@@ -1698,6 +2087,12 @@
   });
 
   document.addEventListener("cancel", (event) => {
+    if (event.target.id === "diary-viewer") {
+      event.preventDefault();
+      viewState.viewer = null;
+      render();
+      return;
+    }
     if (event.target.id !== "todo-sheet") return;
     event.preventDefault();
     closeTodoSheet();
@@ -1707,6 +2102,13 @@
     const el = event.target;
     if (!(el instanceof HTMLElement)) return;
     updateTodoDraft(el);
+    if (el.id === "diary-text") {
+      viewState.text = el.value;
+      document.getElementById("diary-count").textContent = diaryCount(el.value.length);
+      growDiaryText();
+      keepDiaryDraft();
+      return;
+    }
     if (el.id === "paste-box") {
       viewState.message = el.value;
       const button = document.getElementById("parse-btn");
@@ -1738,6 +2140,14 @@
       if (el.files[0]) void restoreBackup(el.files[0]);
       return;
     }
+    if (el.id === "diary-photo-input") {
+      void addDiaryPhotos(el.files);
+      return;
+    }
+    if (el.id === "diary-date") {
+      moveDiaryDate(el.value);
+      return;
+    }
     if (el.id === "campaign-photo-input" && !viewState.parsing) {
       addCampaignPhotos(el.files);
       return;
@@ -1764,6 +2174,11 @@
       (route.name === "todo" || (route.name === "todo-settings" && form.dataset.form === "todo-category"))) {
       event.preventDefault();
       submitTodo(form);
+      return;
+    }
+    if (form.dataset.form === "diary") {
+      event.preventDefault();
+      saveDiary();
       return;
     }
     if (form.dataset.form === "sync-join") {
@@ -1794,7 +2209,7 @@
     }
   }
 
-  function refreshSyncedData(todoChanged = false) {
+  function refreshSyncedData({ todo = false, diary = false } = {}) {
     const next = RN.loadLocal();
     const connectionChanged = state.sync?.code !== next.sync?.code;
     const dataChanged = JSON.stringify(state.campaigns) !== JSON.stringify(next.campaigns)
@@ -1810,7 +2225,8 @@
     if (dataChanged && route.name === "edit" && viewState.missing && findCampaign(route.id)) {
       viewState = freshView(route);
       render();
-    } else if ((dataChanged || connectionChanged || (todoChanged && (route.name === "todo" || route.name === "todo-settings"))) && route.name !== "edit" && route.name !== "new") {
+    } else if ((dataChanged || connectionChanged || (todo && (route.name === "todo" || route.name === "todo-settings")) || (diary && route.name === "diary"))
+      && route.name !== "edit" && route.name !== "new" && route.name !== "diary-write") {
       render();
     }
   }
@@ -1830,10 +2246,11 @@
     state.syncBusy = true;
     paintSyncStatus();
     try {
-      const [campaignResult, todoResult] = await Promise.allSettled([Sync.sync(), Sync.syncTodos?.()]);
-      state.syncStatus = campaignResult.status === "fulfilled" && todoResult.status === "fulfilled"
+      const results = await Promise.allSettled([Sync.sync(), Sync.syncTodos?.(), Sync.syncDiary?.()]);
+      state.syncStatus = results.every(({ status }) => status === "fulfilled")
         ? "동기화 완료" : "동기화 대기 중. 연결이 되면 다시 시도해요.";
-      refreshSyncedData(todoResult.status === "fulfilled" && todoResult.value);
+      refreshSyncedData({ todo: results[1].value, diary: results[2].value });
+      if (Diary && parseRoute().name.startsWith("diary")) void loadDiaryPhotos();
     } catch {
       state.syncStatus = "동기화 대기 중. 연결이 되면 다시 시도해요.";
     } finally {
@@ -1876,9 +2293,10 @@
       if (!document.hidden) scheduleSync();
     });
     window.addEventListener("storage", (event) => {
-      const todoChanged = event.key === Todo?.storageKey;
-      if (event.key !== Sync.storageKey && !todoChanged) return;
-      refreshSyncedData(todoChanged);
+      const todo = event.key === Todo?.storageKey;
+      const diary = event.key === Diary?.storageKey;
+      if (event.key !== Sync.storageKey && !todo && !diary) return;
+      refreshSyncedData({ todo, diary });
       scheduleSync();
     });
     setInterval(() => {
@@ -1894,4 +2312,5 @@
   boot();
   render();
   scheduleSync();
+  if (Diary) Diary.photos.clean().catch(() => {});
 })();
