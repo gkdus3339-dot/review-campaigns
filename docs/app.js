@@ -1355,7 +1355,7 @@
     const total = item.steps.length;
     const done = item.steps.filter((step) => step.done).length;
     // A short climb is drawn low, so one step does not look like an empty box.
-    const [width, height, ball] = big ? [320, Math.min(104, 20 + total * 28), 9] : [46, Math.min(26, 8 + total * 6), 3];
+    const [width, height, ball] = big ? [320, Math.min(66, 17 + total * 17), 7.5] : [46, Math.min(26, 8 + total * 6), 3];
     const tread = width / (total + 1);
     const rise = (height - ball * 2 - 2) / total;
     const top = (step) => +(height - rise * step).toFixed(2);
@@ -1398,8 +1398,6 @@
     return { item, choices, rest: Boolean(pick.rest && item?.steps && item.id === pick.id) };
   }
 
-  const laterMinutes = (step) => step.minutes ? `${step.minutes}분쯤` : "";
-
   // One line to write the next step right where you are. What is typed is kept in viewState.next.
   function laterNextForm(item, { id = "later-next", other = "" } = {}) {
     const draft = viewState.next?.id === item.id ? viewState.next : { text: "", minutes: 0 };
@@ -1431,24 +1429,25 @@
     render();
   }
 
+  // One dark panel: whose step it is, the step itself, then what to press.
   function laterTodayCard({ item, choices, rest }) {
     const index = Later.nextStep(item);
     const step = item.steps?.[index];
-    const from = `<a class="later-today-from" href="${laterHref(item)}">${esc(Later.title(item))}</a>`;
-    const other = choices.length > 1 ? `<button type="button" id="later-other" class="btn" data-action="later-other" data-id="${esc(item.id)}">다른 걸로</button>` : "";
+    const id = esc(item.id);
+    const panel = (title, body, minutes = 0) => `<section class="later-today"><h2>오늘의 한 걸음</h2><div class="later-panel">
+      <div class="later-panel-top"><a class="later-today-from" href="${laterHref(item)}"><span>${esc(Later.title(item))}</span>${icons.right(16)}</a>${minutes ? `<span>${minutes}분</span>` : ""}</div>
+      <strong>${esc(title)}</strong>${body}</div></section>`;
+    const other = choices.length > 1 ? `<button type="button" id="later-other" class="btn" data-action="later-other" data-id="${id}">다른 걸로</button>` : "";
     if (!step) {
-      return `<section class="later-today"><h2>오늘의 한 걸음</h2>${from}<strong>${item.steps ? "다음 걸음은 뭘까요?" : "첫 걸음부터 적어 볼까요?"}</strong>
-        <p>${item.steps ? `지금까지 ${item.steps.length}걸음 올라왔어요.` : "5분이나 10분이면 끝나는 일 하나면 돼요."}</p>${laterNextForm(item, { other })}
-        ${item.steps ? `<button type="button" class="later-quiet" data-action="later-finish" data-id="${esc(item.id)}">이 일은 끝났어요</button>` : ""}</section>`;
+      return panel(item.steps ? "다음 걸음은 뭘까요?" : "첫 걸음부터 적어 볼까요?", `${item.steps ? `<p>지금까지 ${item.steps.length}걸음 올라왔어요.</p>` : ""}${laterNextForm(item, { other })}
+        ${item.steps ? `<button type="button" class="later-quiet" data-action="later-finish" data-id="${id}">이 일은 끝났어요</button>` : ""}`);
     }
     if (rest) {
-      return `<section class="later-today"><h2>오늘의 한 걸음</h2>${from}<strong>오늘은 여기까지 왔어요</strong><p>다음 걸음 · ${esc(step.text)}</p>${laterStairs(item, true)}
-        <div class="later-today-actions"><button type="button" id="later-more" class="btn" data-action="later-more" data-id="${esc(item.id)}">한 걸음 더</button></div></section>`;
+      return panel("오늘은 여기까지 왔어요", `<p>다음 걸음 · ${esc(step.text)}</p>${laterStairs(item, true)}
+        <div class="later-today-actions"><button type="button" id="later-more" class="btn" data-action="later-more" data-id="${id}">한 걸음 더</button></div>`);
     }
-    const about = [laterMinutes(step), item.steps.length > 1 ? `${item.steps.length}걸음 중 ${index + 1}번째` : ""].filter(Boolean).join(" · ");
-    return `<section class="later-today"><h2>오늘의 한 걸음</h2>${from}<strong>${esc(step.text)}</strong>
-      ${about ? `<p>${about}</p>` : ""}${item.links.length ? `<div class="later-links">${laterLinks(item)}</div>` : ""}${laterStairs(item, true)}
-      <div class="later-today-actions"><button type="button" id="later-step-done" class="btn primary" data-action="later-step" data-id="${esc(item.id)}" data-index="${index}">해냈어요</button>${other}</div></section>`;
+    return panel(step.text, `${item.steps.length > 1 ? `<p>${item.steps.length}걸음 중 ${index + 1}번째</p>` : ""}${item.links.length ? `<div class="later-links">${laterLinks(item)}</div>` : ""}${laterStairs(item, true)}
+      <div class="later-today-actions"><button type="button" id="later-step-done" class="btn primary" data-action="later-step" data-id="${id}" data-index="${index}">해냈어요</button>${other}</div>`, step.minutes);
   }
 
   // Opens after a step is done: what comes next, or whether the whole thing is finished.
