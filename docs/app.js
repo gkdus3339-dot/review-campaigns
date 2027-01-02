@@ -1403,11 +1403,11 @@
     const from = `<a class="later-today-from" href="${laterHref(item)}">${esc(Later.title(item))}</a>`;
     const other = choices.length > 1 ? `<button type="button" id="later-other" class="btn" data-action="later-other" data-id="${esc(item.id)}">다른 걸로</button>` : "";
     if (!step) {
-      return `<section class="later-today"><h2>오늘의 한 걸음</h2>${from}<strong class="ask">첫 걸음부터 적어 볼까요?</strong><p>5분이나 10분이면 끝나는 일 하나면 돼요.</p>
+      return `<section class="later-today"><h2>오늘의 한 걸음</h2>${from}<strong>첫 걸음부터 적어 볼까요?</strong><p>5분이나 10분이면 끝나는 일 하나면 돼요.</p>
         <div class="later-today-actions"><a class="btn primary" href="${laterHref(item, "write", "&step=1")}">첫 걸음 적기</a>${other}</div></section>`;
     }
     if (rest) {
-      return `<section class="later-today"><h2>오늘의 한 걸음</h2>${from}<strong class="ask">오늘은 여기까지 왔어요</strong><p>다음 걸음 · ${esc(step.text)}</p>${laterStairs(item, true)}
+      return `<section class="later-today"><h2>오늘의 한 걸음</h2>${from}<strong>오늘은 여기까지 왔어요</strong><p>다음 걸음 · ${esc(step.text)}</p>${laterStairs(item, true)}
         <div class="later-today-actions"><button type="button" id="later-more" class="btn" data-action="later-more" data-id="${esc(item.id)}">한 걸음 더</button></div></section>`;
     }
     return `<section class="later-today"><h2>오늘의 한 걸음</h2>${from}<strong>${esc(step.text)}</strong>

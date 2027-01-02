@@ -241,19 +241,11 @@
 
 .later-today strong {
   display: block;
-  font-size: 24px;
+  font-size: 28px;
   font-weight: 800;
   line-height: 1.3;
   letter-spacing: -0.03em;
   overflow-wrap: anywhere;
-}
-
-/* A prompt from the app is quieter than a step of your own. */
-.later-today strong.ask {
-  font-size: 21px;
-  font-weight: 750;
-  line-height: 1.35;
-  letter-spacing: -0.03em;
 }
 
 .later-today p {
@@ -264,10 +256,6 @@
 
 .later-today .later-links {
   margin: 2px 0 -6px;
-}
-
-.later-today .ask + p {
-  margin-top: 4px;
 }
 
 .later-today-actions {
