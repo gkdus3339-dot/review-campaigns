@@ -1472,24 +1472,39 @@
     render();
   }
 
+  // The same dark panel as the front page, holding only what to do now.
+  function laterNowPanel(item, step, index) {
+    const total = item.steps?.length ?? 0;
+    const full = laterFull(item);
+    const title = step ? step.text : full ? "마지막 걸음까지 왔어요" : total ? "다음 걸음은 뭘까요?" : "첫 걸음부터 적어 볼까요?";
+    const under = step ? (total > 1 ? `${total}걸음 중 ${index + 1}번째` : "") : total ? `지금까지 ${total}걸음 올라왔어요.` : "";
+    const body = step ? `${laterStairs(item, true)}<div class="later-today-actions"><button type="button" id="later-step-done" class="btn primary" data-action="later-step" data-id="${esc(item.id)}" data-index="${index}">해냈어요</button></div>`
+      : full ? laterStairs(item, true) : laterNextForm(item);
+    return `<section class="later-panel" aria-label="지금 할 일"><div class="later-panel-top"><span>지금 할 일</span>${step?.minutes ? `<span>${step.minutes}분</span>` : ""}</div>
+      <strong>${esc(title)}</strong>${under ? `<p>${under}</p>` : ""}${body}</section>`;
+  }
+
   function laterItemPage() {
     const item = Later.list().find((row) => row.id === viewState.id);
     if (!item) return `<div class="diary">${emptyBox("적어 둔 일을 찾을 수 없어요", '<a class="btn" href="#/later">목록으로</a>')}</div>`;
     const name = Later.title(item);
     const next = Later.nextStep(item);
-    const steps = (item.steps ?? []).map((step, index) => `<li><button type="button" id="later-step-check-${index}" class="later-step${step.done ? " done" : index === next ? " next" : ""}" data-action="later-step" data-id="${esc(item.id)}" data-index="${index}" role="checkbox" aria-checked="${step.done}"><i>${step.done ? icons.check(13) : ""}</i><span>${esc(step.text)}</span>${step.minutes ? `<small>${step.minutes}분</small>` : ""}</button></li>`).join("");
+    const id = esc(item.id);
+    const now = item.done ? null : item.steps?.[next];
+    const rows = (done) => (item.steps ?? []).map((step, index) => step.done !== done || step === now ? "" : `<li><button type="button" id="later-step-check-${index}" class="later-step${done ? " done" : ""}" data-action="later-step" data-id="${id}" data-index="${index}" role="checkbox" aria-checked="${done}"><i>${done ? icons.check(12) : ""}</i><span>${esc(step.text)}</span>${step.minutes ? `<small>${step.minutes}분</small>` : ""}</button></li>`).join("");
+    const section = (title, body) => body ? `<section><h2 class="later-heading">${title}</h2>${body}</section>` : "";
+    const list = (items) => items ? `<ol class="later-steps">${items}</ol>` : "";
     const note = item.text ? item.note : item.note.split("\n").slice(1).join("\n");
     const photos = item.photos.map((photo, index) => `<button type="button" data-action="diary-view" data-id="${esc(item.id)}" data-index="${index}" aria-label="사진 ${index + 1} 크게 보기">${diaryImg(photo, "thumb")}</button>`).join("");
     return `<div class="later later-item-page">
       <header class="diary-write-head"><a class="icon-btn" href="#/later" aria-label="목록으로 돌아가기">${icons.left(22)}</a><a class="icon-btn" href="${laterHref(item, "write")}" aria-label="고치기">${icons.pencil(19)}</a></header>
       <div><h1>${esc(name)}</h1>${laterDate(item.createdAt)}</div>
-      ${item.steps ? laterStairs(item, true) : ""}
-      <div>${steps ? `<ol class="later-steps">${steps}</ol>` : '<p class="muted">아직 걸음이 없어요. 5분이나 10분이면 끝나는 일부터 적어 보세요.</p>'}
-        ${item.done || laterFull(item) ? "" : laterNextForm(item)}</div>
-      ${item.links.length ? `<div class="later-links">${laterLinks(item)}</div>` : ""}
-      ${note.trim() ? `<p class="later-item-note">${linkify(note)}</p>` : ""}
-      ${photos ? `<div class="later-item-photos">${photos}</div>` : ""}
-      <button type="button" class="btn block" data-action="later-finish" data-id="${esc(item.id)}">${item.done ? "다시 목록에 올리기" : "이 일은 끝났어요"}</button>
+      ${item.done ? "" : laterNowPanel(item, now, next)}
+      ${section(item.done ? "남은 걸음" : "다음 걸음", list(rows(false)) + (now && !laterFull(item) ? `<div class="later-add">${laterNextForm(item)}</div>` : ""))}
+      ${section("해낸 걸음", list(rows(true)))}
+      ${section(note.trim() ? "메모" : "링크", (note.trim() ? `<p class="later-item-note">${linkify(note)}</p>` : "") + (item.links.length ? `<div class="later-links">${laterLinks(item)}</div>` : ""))}
+      ${section("사진", photos && `<div class="later-item-photos">${photos}</div>`)}
+      <button type="button" class="btn block later-end" data-action="later-finish" data-id="${id}">${item.done ? "다시 목록에 올리기" : "이 일은 끝났어요"}</button>
       ${diaryViewer([item])}${laterSheet()}</div>`;
   }
 
@@ -1600,8 +1615,8 @@
       const onPage = parseRoute().name === "later-item";
       const stepDone = item.steps[Number(target.dataset.index)].done;
       if (stepDone) setLaterToday(item.id);
-      // On its own page the list already shows what comes next, so only the last step asks.
-      if (stepDone && !item.done && (!onPage || Later.nextStep(item) < 0)) form.sheet = { id: item.id, index: Number(target.dataset.index) };
+      // Ticked in the item's own list, only the last step asks what comes next.
+      if (stepDone && !item.done && (!onPage || target.id === "later-step-done" || Later.nextStep(item) < 0)) form.sheet = { id: item.id, index: Number(target.dataset.index) };
       return render();
     }
     if (action === "later-go-on") return closeLaterSheet();

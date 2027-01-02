@@ -533,7 +533,28 @@
   overflow-wrap: anywhere;
 }
 
-.later-item-page .later-stairs.big {
+.later-item-page > section:not(.later-panel) {
+  margin-top: 8px;
+}
+
+.later-item-page .later-end {
+  height: 44px;
+  margin-top: 10px;
+  font-size: 15px;
+}
+
+/* The form sits between two lines, as the steps do. */
+.later-add {
+  padding: 14px 0;
+  border-top: 1px solid var(--line);
+  border-bottom: 1px solid var(--line);
+}
+
+.later-steps + .later-add {
+  border-top: 0;
+}
+
+.later-add .later-next {
   margin-top: 0;
 }
 
@@ -544,22 +565,31 @@
   list-style: none;
 }
 
+.later-steps li {
+  border-bottom: 1px solid var(--line);
+}
+
+.later-steps li:first-child {
+  border-top: 1px solid var(--line);
+}
+
 .later-step {
   display: flex;
   align-items: center;
   gap: 12px;
   width: 100%;
-  min-height: 48px;
-  color: var(--sub);
+  min-height: 50px;
+  padding: 10px 0;
   font-size: 16px;
+  font-weight: 600;
   text-align: left;
 }
 
 .later-step i {
   display: grid;
-  flex: 0 0 24px;
+  flex: 0 0 21px;
   place-items: center;
-  height: 24px;
+  height: 21px;
   border: 1px dashed #8f8f8f;
   border-radius: 50%;
 }
@@ -573,17 +603,12 @@
 .later-step small {
   color: var(--muted);
   font-size: 13px;
+  font-weight: 500;
 }
 
-.later-step.next {
-  min-height: 56px;
-  color: var(--text);
-  font-size: 19px;
-  font-weight: 700;
-}
-
-.later-step.next i {
-  border-style: solid;
+.later-step.done {
+  color: var(--muted);
+  font-weight: 500;
 }
 
 .later-step.done span {
@@ -596,8 +621,14 @@
   color: #fff;
 }
 
-.later-item-note {
+.later-item-page .later-item-note,
+.later-item-page .later-heading + .later-links {
   margin: 0;
+  padding-top: 12px;
+  border-top: 1px solid var(--line);
+}
+
+.later-item-note {
   color: var(--sub);
   white-space: pre-wrap;
   overflow-wrap: anywhere;
