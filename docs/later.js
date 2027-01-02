@@ -1,4 +1,4 @@
-/* Later: things to do or try someday, with links and photos. Photo files are kept by diary.js. */
+/* Later: things to do or try someday, with small steps, links and photos. Photo files are kept by diary.js. */
 (function () {
   "use strict";
 
@@ -7,8 +7,15 @@
   const MAX_NOTE = 1000;
   const MAX_LINKS = 3;
   const MAX_PHOTOS = 3;
+  const MAX_STEPS = 10;
+  const MAX_STEP = 60;
+  const MINUTES = [5, 10, 20, 30];
   const validId = (value) => typeof value === "string" && /^[A-Za-z0-9_-]{1,80}$/.test(value);
   const validLink = (value) => typeof value === "string" && value.length <= 2000 && /^https?:\/\/[^\s/]+\.[^\s]+$/i.test(value);
+
+  // minutes is 0 until someone says how long the step takes.
+  const validStep = (step) => step && typeof step.text === "string" && step.text.length > 0 && step.text.length <= MAX_STEP
+    && (step.minutes === 0 || MINUTES.includes(step.minutes)) && typeof step.done === "boolean";
 
   function normalize(data) {
     const items = Array.isArray(data?.items) ? data.items.filter((row) =>
@@ -17,6 +24,7 @@
           && typeof row.note === "string" && row.note.length <= MAX_NOTE
           && Array.isArray(row.links) && row.links.length <= MAX_LINKS && row.links.every(validLink)
           && Array.isArray(row.photos) && row.photos.length <= MAX_PHOTOS && row.photos.every(validId)
+          && (row.steps === undefined || (Array.isArray(row.steps) && row.steps.length <= MAX_STEPS && row.steps.every(validStep)))
           && typeof row.done === "boolean" && Number.isSafeInteger(row.createdAt))
       )
     ) : [];
@@ -77,6 +85,13 @@
     }).replace(/\s+/g, " ").trim();
     const note = String(fields.note ?? "").trim();
     const photos = [...new Set(fields.photos)];
+    const steps = (fields.steps ?? previous?.steps ?? []).map((step) => ({
+      text: String(step.text ?? "").replace(/\s+/g, " ").trim(),
+      minutes: MINUTES.includes(Number(step.minutes)) ? Number(step.minutes) : 0,
+      done: step.done === true,
+    })).filter((step) => step.text);
+    if (steps.length > MAX_STEPS) throw new Error(`걸음은 ${MAX_STEPS}개까지 넣을 수 있어요.`);
+    if (steps.some((step) => step.text.length > MAX_STEP)) throw new Error(`걸음 하나는 ${MAX_STEP}자까지 쓸 수 있어요.`);
     if (text.length > MAX_TEXT) throw new Error(`할 일은 ${MAX_TEXT}자까지 쓸 수 있어요.`);
     if (note.length > MAX_NOTE) throw new Error(`메모는 ${MAX_NOTE.toLocaleString("ko-KR")}자까지 쓸 수 있어요.`);
     if (links.length > MAX_LINKS) throw new Error(`링크는 ${MAX_LINKS}개까지 넣을 수 있어요.`);
@@ -85,6 +100,7 @@
     const item = {
       id: previous?.id ?? Array.from(crypto.getRandomValues(new Uint8Array(16)), (byte) => byte.toString(16).padStart(2, "0")).join(""),
       text, note, links, photos,
+      ...(steps.length ? { steps } : {}),
       done: previous?.done ?? false,
       createdAt: previous?.createdAt ?? Date.now(),
       updatedAt: nextTime(previous),
@@ -102,6 +118,26 @@
     return next;
   }
 
+  function toggleStep(itemId, index) {
+    const data = read();
+    const item = data.items.find((row) => row.id === itemId && !row.deleted);
+    if (!item?.steps?.[index]) return null;
+    const steps = item.steps.map((step, at) => at === index ? { ...step, done: !step.done } : step);
+    const next = { ...item, steps, updatedAt: nextTime(item) };
+    replace(data, next);
+    return next;
+  }
+
+  // The step to do now: the first one that is not done yet, or -1.
+  const nextStep = (item) => (item.steps ?? []).findIndex((step) => !step.done);
+
+  // What can be started today, shortest step first. Steps without a time come last.
+  function queue(items) {
+    const minutes = (item) => item.steps[nextStep(item)].minutes || Infinity;
+    return items.filter((item) => !item.done && nextStep(item) >= 0).sort((a, b) =>
+      (minutes(a) === minutes(b) ? 0 : minutes(a) - minutes(b)) || b.createdAt - a.createdAt || a.id.localeCompare(b.id));
+  }
+
   function deleteItem(itemId) {
     const data = read();
     const item = data.items.find((row) => row.id === itemId && !row.deleted);
@@ -114,7 +150,7 @@
   const title = (item) => item.text || item.note.split("\n")[0] || (item.links[0] ? linkName(item.links[0]) : "사진");
 
   window.ReviewNotesLater = {
-    storageKey, MAX_TEXT, MAX_NOTE, MAX_LINKS, MAX_PHOTOS,
-    read, write, normalize, merge, snapshot, list, saveItem, toggleItem, deleteItem, linkName, title,
+    storageKey, MAX_TEXT, MAX_NOTE, MAX_LINKS, MAX_PHOTOS, MAX_STEPS, MAX_STEP, MINUTES,
+    read, write, normalize, merge, snapshot, list, saveItem, toggleItem, toggleStep, nextStep, queue, deleteItem, linkName, title,
   };
 })();

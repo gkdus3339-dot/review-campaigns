@@ -118,3 +118,45 @@ test("photos in the list are uploaded with the diary's photos and are never trea
   assert.deepEqual(Array.from(phone.Later.deleteItem(saved.id)), ["photo1"]);
   assert.ok(!phone.Diary.photos.saved().has("photo1"));
 });
+
+test("steps are tidied, ticked one by one, and the shortest next step comes first", async () => {
+  const cloud = server();
+  const phone = device(cloud);
+  await phone.sync.connect("");
+  const mac = device(cloud);
+  await mac.sync.connect(phone.code());
+
+  const { item: big } = phone.Later.saveItem(item({
+    text: "가게 열기",
+    steps: [{ text: "  팔 물건  5개 적기 ", minutes: 20, done: false }, { text: " ", minutes: 5 }, { text: "이름 짓기", minutes: 7 }],
+  }));
+  assert.deepEqual(phone.list()[0].steps, [
+    { text: "팔 물건 5개 적기", minutes: 20, done: false }, { text: "이름 짓기", minutes: 0, done: false },
+  ]);
+  const { item: small } = phone.Later.saveItem(item({ text: "강의", steps: [{ text: "몇 강인지 세기", minutes: 5 }] }));
+  const { item: plain } = phone.Later.saveItem(item({ text: "걸음 없는 일" }));
+  assert.equal("steps" in plain, false);
+  const order = () => Array.from(phone.Later.queue(phone.Later.list()), (row: any) => row.id);
+  assert.deepEqual(order(), [small.id, big.id]);
+
+  assert.equal(phone.Later.nextStep(phone.Later.toggleStep(big.id, 0)), 1);
+  assert.equal(phone.Later.nextStep(phone.Later.toggleStep(small.id, 0)), -1);
+  assert.deepEqual(order(), [big.id]);
+  assert.equal(phone.Later.toggleStep(big.id, 9), null);
+
+  // Edits that do not mention steps leave them alone, and ticks reach the other device.
+  phone.Later.saveItem(item({ text: "작은 가게 열기" }), big.id);
+  await phone.sync.syncLater();
+  await mac.sync.syncLater();
+  assert.deepEqual(mac.list(), phone.list());
+  assert.deepEqual(mac.list().find((row) => row.id === big.id).steps.map((step: any) => step.done), [true, false]);
+
+  phone.Later.saveItem(item({ text: "작은 가게 열기", steps: [] }), big.id);
+  assert.equal("steps" in phone.list().find((row) => row.id === big.id), false);
+
+  const before = JSON.stringify(phone.Later.read());
+  const steps = (count: number, text = "가") => Array.from({ length: count }, () => ({ text, minutes: 0 }));
+  assert.throws(() => phone.Later.saveItem(item({ text: "가", steps: steps(11) })), /10개/);
+  assert.throws(() => phone.Later.saveItem(item({ text: "가", steps: steps(1, "가".repeat(61)) })), /60자/);
+  assert.equal(JSON.stringify(phone.Later.read()), before);
+});

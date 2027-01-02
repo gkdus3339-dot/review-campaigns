@@ -55,6 +55,7 @@
     "diary-write": "일기 쓰기",
     later: "Later",
     "later-write": "적어 두기",
+    "later-item": "Later",
     calendar: "캘린더",
     stats: "절약 금액",
     settings: "설정",
@@ -81,7 +82,7 @@
     calendar: { month: null, selected: null },
     todo: { month: null, selected: null },
     diary: { month: null, selected: null },
-    later: { viewer: null, showDone: false },
+    later: { viewer: null, showDone: false, sheet: null },
   };
   let syncTimer;
   let syncPending = false;
@@ -184,7 +185,7 @@
       return { name: parts[1] === "write" ? "diary-write" : "diary", path, params, id: null };
     }
     if (parts[0] === "later" && Later) {
-      return { name: parts[1] === "write" ? "later-write" : "later", path, params, id: null };
+      return { name: { write: "later-write", item: "later-item" }[parts[1]] ?? "later", path, params, id: null };
     }
     if (parts[0] === "calendar") return { name: "calendar", path, params, id: null };
     if (parts[0] === "list") return { name: "list", path, params, id: null };
@@ -234,6 +235,8 @@
       };
     }
     if (route.name === "diary") calendarViews.diary.pickYear = null;
+    if (route.name === "later") calendarViews.later.sheet = null;
+    if (route.name === "later-item") return { id: route.params.get("id"), viewer: null, sheet: null };
     if (route.name === "calendar" || route.name === "todo" || route.name === "diary" || route.name === "later") return calendarViews[route.name];
     if (route.name === "diary-write") return diaryForm(route);
     if (route.name === "later-write") return laterForm(route);
@@ -276,6 +279,7 @@
       document.title = TITLES[route.name] || "Dream";
       if (routeChanged) window.scrollTo(0, 0);
       if (routeChanged && route.name === "later-write" && !viewState.item) document.getElementById("later-text")?.focus();
+      if (routeChanged && route.name === "later-write" && viewState.toStep) document.getElementById(`later-step-${viewState.steps.length - 1}`)?.focus();
       if (focusId) {
         const el = document.getElementById(focusId);
         if (el) {
@@ -309,6 +313,7 @@
     if (route.name === "diary-write") return diaryWritePage();
     if (route.name === "later") return laterPage();
     if (route.name === "later-write") return laterWritePage();
+    if (route.name === "later-item") return laterItemPage();
     if (route.name === "calendar") return calendarPage();
     if (route.name === "stats") return statsPage();
     if (route.name === "settings") return settingsPage();
@@ -1088,8 +1093,8 @@
   const diaryFields = ({ date, text, moods, photos, special }) => ({ date, text, moods, photos, special });
   const diaryEmpty = (form) => !form.text.trim() && !form.moods.length && !form.photos.length && !form.special;
 
-  const laterFields = ({ text, note, links, photos }) => ({ text, note, links: links.filter((link) => link.trim()), photos });
-  const laterEmpty = (form) => !form.text.trim() && !form.note.trim() && !form.photos.length && !form.links.some((link) => link.trim());
+  const laterFields = ({ text, note, links, photos, steps }) => ({ text, note, links: links.filter((link) => link.trim()), photos, steps: steps.filter((step) => step.text.trim()) });
+  const laterEmpty = (form) => !form.text.trim() && !form.note.trim() && !form.photos.length && !form.links.some((link) => link.trim()) && !form.steps.some((step) => step.text.trim());
 
   // The Later form shares the diary's drafts and photo handling.
   const formFields = (form) => form.later ? laterFields(form) : diaryFields(form);
@@ -1153,6 +1158,7 @@
       const strip = viewer.querySelector(".diary-viewer-strip");
       strip.scrollLeft = strip.clientWidth * viewState.viewer.index;
     }
+    document.getElementById("later-sheet")?.showModal();
     void loadDiaryPhotos();
   }
 
@@ -1341,15 +1347,124 @@
     return `<time class="later-date" datetime="${date}">${date.slice(0, 4)}년 ${Number(date.slice(5, 7))}월 ${Number(date.slice(8))}일</time>`;
   }
 
+  const laterHref = (item, page = "item", more = "") => `#/later/${page}?id=${encodeURIComponent(item.id)}${more}`;
+
+  const laterLinks = (item) => item.links.map((link) => `<a class="later-link" href="${esc(link)}" target="_blank" rel="noopener noreferrer">${icons.link(13)}<span>${esc(Later.linkName(link))}</span></a>`).join("");
+
+  // One tread per step, filled once done. The ball stands where you are now.
+  function laterStairs(item, big = false, climb = false) {
+    const total = item.steps.length;
+    const done = item.steps.filter((step) => step.done).length;
+    const [width, height, ball] = big ? [320, 104, 9] : [46, 26, 3];
+    const tread = width / (total + 1);
+    const rise = (height - ball * 2 - 2) / total;
+    const top = (step) => +(height - rise * step).toFixed(2);
+    const at = (step) => +(tread * step).toFixed(2);
+    let line = `M0 ${height}H${at(1)}`;
+    let fill = "";
+    for (let step = 1; step <= total; step += 1) {
+      line += `V${top(step)}H${at(step + 1)}`;
+      if (step <= done) fill += `M${at(step)} ${height}V${top(step)}H${at(step + 1)}V${height}Z`;
+    }
+    return `<svg class="later-stairs${big ? " big" : ""}${climb ? " climb" : ""}" viewBox="0 0 ${width} ${height}" aria-hidden="true" style="--dx:${-at(1)}px;--dy:${rise.toFixed(2)}px"><path class="fill" d="${fill}"/><path d="${line}V${height}H0"/><circle cx="${at(done + 0.5)}" cy="${top(done) - ball - 1}" r="${ball}"/></svg>`;
+  }
+
+  const laterTodayKey = "review-notes.later-today.v1";
+
+  // Which item today's step comes from. Kept on this device only, and only for the day.
+  function laterTodayPick() {
+    try {
+      const saved = JSON.parse(localStorage.getItem(laterTodayKey));
+      return saved?.date === RN.todayISO() ? saved : {};
+    } catch {
+      return {};
+    }
+  }
+
+  function setLaterToday(id, rest = false) {
+    try {
+      localStorage.setItem(laterTodayKey, JSON.stringify({ date: RN.todayISO(), id, rest }));
+    } catch { /* It is only a preference: the shortest step is shown instead. */ }
+  }
+
+  // Items with a step come first. After those, the card asks for a first step for the others.
+  function laterToday(open) {
+    const choices = Later.queue(open).concat(open.filter((item) => !item.steps));
+    const pick = laterTodayPick();
+    const item = choices.find((row) => row.id === pick.id) ?? choices[0];
+    return { item, choices, rest: Boolean(pick.rest && item?.steps && item.id === pick.id) };
+  }
+
+  const laterMinutes = (step) => step.minutes ? `${step.minutes}분쯤` : "";
+
+  function laterTodayCard({ item, choices, rest }) {
+    const index = Later.nextStep(item);
+    const step = item.steps?.[index];
+    const from = `<a class="later-today-from" href="${laterHref(item)}">${esc(Later.title(item))}</a>`;
+    const other = choices.length > 1 ? `<button type="button" id="later-other" class="btn" data-action="later-other" data-id="${esc(item.id)}">다른 걸로</button>` : "";
+    if (!step) {
+      return `<section class="later-today"><h2>오늘의 한 걸음</h2>${from}<strong>첫 걸음부터 적어 볼까요?</strong><p>5분이나 10분이면 끝나는 일 하나면 돼요.</p>
+        <div class="later-today-actions"><a class="btn primary" href="${laterHref(item, "write", "&step=1")}">첫 걸음 적기</a>${other}</div></section>`;
+    }
+    if (rest) {
+      return `<section class="later-today"><h2>오늘의 한 걸음</h2>${from}<strong>오늘은 여기까지 왔어요</strong><p>다음 걸음 · ${esc(step.text)}</p>${laterStairs(item, true)}
+        <div class="later-today-actions"><button type="button" id="later-more" class="btn" data-action="later-more" data-id="${esc(item.id)}">한 걸음 더</button></div></section>`;
+    }
+    return `<section class="later-today"><h2>오늘의 한 걸음</h2>${from}<strong>${esc(step.text)}</strong>
+      <p>${[laterMinutes(step), `${item.steps.length}걸음 중 ${index + 1}번째`].filter(Boolean).join(" · ")}</p>${item.links.length ? `<div class="later-links">${laterLinks(item)}</div>` : ""}${laterStairs(item, true)}
+      <div class="later-today-actions"><button type="button" id="later-step-done" class="btn primary" data-action="later-step" data-id="${esc(item.id)}" data-index="${index}">해냈어요</button>${other}</div></section>`;
+  }
+
+  // Opens after a step is done: what comes next, or whether the whole thing is finished.
+  function laterSheet() {
+    const item = viewState.sheet && Later.list().find((row) => row.id === viewState.sheet && !row.done);
+    if (!item?.steps) return "";
+    const step = item.steps[Later.nextStep(item)];
+    const id = esc(item.id);
+    return `<dialog id="later-sheet" class="todo-sheet later-sheet" aria-labelledby="later-sheet-title"><div class="todo-sheet-body">${laterStairs(item, true, true)}
+      ${step ? `<p>한 걸음 올라왔어요. 다음은</p><h3 id="later-sheet-title">${esc(step.text)}</h3>
+        <button type="button" class="btn primary block" data-action="later-go-on">이어서 하기</button><button type="button" class="btn ghost" data-action="later-rest" data-id="${id}">오늘은 여기까지</button>`
+      : `<p>${esc(Later.title(item))}</p><h3 id="later-sheet-title">마지막 걸음까지 왔어요</h3>
+        <button type="button" class="btn primary block" data-action="later-finish" data-id="${id}">이 일은 끝났어요</button><a class="btn ghost" href="${laterHref(item, "write", "&step=1")}">걸음 더 넣기</a>`}
+    </div></dialog>`;
+  }
+
+  function closeLaterSheet() {
+    viewState.sheet = null;
+    render();
+  }
+
+  function laterItemPage() {
+    const item = Later.list().find((row) => row.id === viewState.id);
+    if (!item) return `<div class="diary">${emptyBox("적어 둔 일을 찾을 수 없어요", '<a class="btn" href="#/later">목록으로</a>')}</div>`;
+    const name = Later.title(item);
+    const next = Later.nextStep(item);
+    const steps = (item.steps ?? []).map((step, index) => `<li><button type="button" id="later-step-check-${index}" class="later-step${step.done ? " done" : index === next ? " next" : ""}" data-action="later-step" data-id="${esc(item.id)}" data-index="${index}" role="checkbox" aria-checked="${step.done}"><i>${step.done ? icons.check(13) : ""}</i><span>${esc(step.text)}</span>${step.minutes ? `<small>${step.minutes}분</small>` : ""}</button></li>`).join("");
+    const note = item.text ? item.note : item.note.split("\n").slice(1).join("\n");
+    const photos = item.photos.map((photo, index) => `<button type="button" data-action="diary-view" data-id="${esc(item.id)}" data-index="${index}" aria-label="사진 ${index + 1} 크게 보기">${diaryImg(photo, "thumb")}</button>`).join("");
+    return `<div class="later later-item-page">
+      <header class="diary-write-head"><a class="icon-btn" href="#/later" aria-label="목록으로 돌아가기">${icons.left(22)}</a><a class="icon-btn" href="${laterHref(item, "write")}" aria-label="고치기">${icons.pencil(19)}</a></header>
+      <div><h1>${esc(name)}</h1>${laterDate(item.createdAt)}</div>
+      ${item.steps ? laterStairs(item, true) : ""}
+      <div>${steps ? `<ol class="later-steps">${steps}</ol>` : '<p class="muted">아직 걸음이 없어요. 5분이나 10분이면 끝나는 일부터 적어 보세요.</p>'}
+        ${(item.steps?.length ?? 0) < Later.MAX_STEPS ? `<a class="later-link-add" href="${laterHref(item, "write", "&step=1")}">${icons.plus(15)} ${steps ? "걸음 더 넣기" : "첫 걸음 적기"}</a>` : ""}</div>
+      ${item.links.length ? `<div class="later-links">${laterLinks(item)}</div>` : ""}
+      ${note.trim() ? `<p class="later-item-note">${linkify(note)}</p>` : ""}
+      ${photos ? `<div class="later-item-photos">${photos}</div>` : ""}
+      <button type="button" class="btn block" data-action="later-finish" data-id="${esc(item.id)}">${item.done ? "다시 목록에 올리기" : "이 일은 끝났어요"}</button>
+      ${diaryViewer([item])}${laterSheet()}</div>`;
+  }
+
   function laterRow(item) {
     const name = Later.title(item);
     const note = item.text ? item.note : item.note.split("\n").slice(1).join(" ");
-    const links = item.links.map((link) => `<a class="later-link" href="${esc(link)}" target="_blank" rel="noopener noreferrer">${icons.link(13)}<span>${esc(Later.linkName(link))}</span></a>`).join("");
+    const step = item.done ? null : item.steps?.[Later.nextStep(item)];
+    const under = step ? step.text : item.steps && !item.done ? "걸음을 모두 올랐어요" : note;
     const photo = item.photos.length
       ? `<button type="button" class="later-photo" data-action="diary-view" data-id="${esc(item.id)}" data-index="0" aria-label="${esc(name)} 사진 ${item.photos.length}장 보기">${diaryImg(item.photos[0], "thumb")}${item.photos.length > 1 ? `<span>${item.photos.length}</span>` : ""}</button>` : "";
     return `<li class="later-item${item.done ? " done" : ""}">
       <button type="button" class="later-check" id="later-check-${esc(item.id)}" data-action="later-done" data-id="${esc(item.id)}" role="checkbox" aria-checked="${item.done}" aria-label="${esc(name)} ${item.done ? "다시 하기" : "해냈어요"}"><span>${item.done ? icons.check(13) : ""}</span></button>
-      <div class="later-main"><a class="later-title" href="#/later/write?id=${encodeURIComponent(item.id)}"><strong>${esc(name)}</strong>${note.trim() ? `<span>${esc(note)}</span>` : ""}</a><div class="later-links">${laterDate(item.createdAt)}${links}</div></div>${photo}
+      <div class="later-main"><a class="later-title" href="${laterHref(item)}"><strong>${esc(name)}</strong>${under.trim() ? `<span>${esc(under)}</span>` : ""}</a><div class="later-links">${laterDate(item.createdAt)}${laterLinks(item)}</div></div>${photo || item.steps ? `<div class="later-side">${photo}${item.steps ? laterStairs(item) : ""}</div>` : ""}
     </li>`;
   }
 
@@ -1358,33 +1473,45 @@
     const open = items.filter((item) => !item.done);
     const done = items.filter((item) => item.done).sort((a, b) => b.updatedAt - a.updatedAt);
     const add = `<a href="#/later/write" class="quick-action" aria-label="새로 적기">${icons.plus(20)}</a>`;
-    const rows = open.length ? `<ul class="later-list">${open.map(laterRow).join("")}</ul>`
+    const today = laterToday(open);
+    const rest = open.filter((item) => item.id !== today.item?.id);
+    const rows = open.length ? `${today.item ? laterTodayCard(today) : ""}${rest.length ? `<section>${today.item ? '<h2 class="later-heading">적어 둔 일</h2>' : ""}<ul class="later-list">${rest.map(laterRow).join("")}</ul></section>` : ""}`
       : `<div class="diary-empty"><p>${done.length ? "적어 둔 일을 모두 해냈어요." : "해야 할 일, 해 보고 싶은 일을<br>생각났을 때 적어 두세요."}</p><a class="diary-pen" href="#/later/write">${icons.pencil(20)} 추가하기</a></div>`;
     const finished = done.length ? `<section><button type="button" id="later-finished" class="later-finished${viewState.showDone ? " open" : ""}" data-action="later-show-done" aria-expanded="${viewState.showDone}">해낸 일 ${done.length}개 ${icons.down(16)}</button>${viewState.showDone ? `<ul class="later-list">${done.map(laterRow).join("")}</ul>` : ""}</section>` : "";
-    return `<div class="stack workspace-page workspace-home later">${pageHeader(TITLES.later, open.length ? `적어 둔 일 ${open.length}개` : "", add)}${rows}${finished}${diaryViewer(items)}</div>`;
+    return `<div class="stack workspace-page workspace-home later">${pageHeader(TITLES.later, open.length ? `적어 둔 일 ${open.length}개` : "", add)}${rows}${finished}${diaryViewer(items)}${laterSheet()}</div>`;
   }
+
+  const blankStep = () => ({ text: "", minutes: 0, done: false });
 
   function laterForm(route) {
     const id = route.params.get("id");
     const item = id ? Later.list().find((row) => row.id === id) : null;
     if (id && !item) return { missing: true };
     const key = `later:${item?.id ?? "new"}`;
-    const base = item ?? { text: "", note: "", links: [], photos: [] };
+    const base = { text: "", note: "", links: [], photos: [], steps: [], ...item };
     const draft = Diary.readDrafts()[key];
-    const { text, note, links, photos } = { ...base, ...draft };
-    return { later: true, key, item, base, text, note, links: links.length ? links.slice() : [""], photos, restored: Boolean(draft), error: "", adding: false };
+    const { text, note, links, photos, steps: saved } = { ...base, ...draft };
+    const toStep = route.params.has("step");
+    const steps = saved.map((step) => ({ ...step }));
+    if (!steps.length || (toStep && steps.length < Later.MAX_STEPS)) steps.push(blankStep());
+    return { later: true, key, item, base, text, note, links: links.length ? links.slice() : [""], photos, steps, toStep, restored: Boolean(draft), error: "", adding: false };
   }
 
   function laterWritePage() {
     if (viewState.missing) return `<div class="diary">${emptyBox("적어 둔 일을 찾을 수 없어요", '<a class="btn" href="#/later">목록으로</a>')}</div>`;
     const form = viewState;
     const links = form.links.map((link, index) => `<div class="later-link-field"><input id="later-link-${index}" type="text" inputmode="url" autocapitalize="off" autocomplete="off" spellcheck="false" maxlength="2000" value="${esc(link)}" placeholder="주소를 붙여 넣으세요" aria-label="링크 ${index + 1}">${link || form.links.length > 1 ? `<button type="button" class="icon-btn" data-action="later-link-remove" data-index="${index}" aria-label="링크 ${index + 1} 지우기">${icons.close(16)}</button>` : ""}</div>`).join("");
+    const steps = form.steps.map((step, index) => `<li><div class="later-link-field later-step-field${step.done ? " done" : ""}"><input id="later-step-${index}" type="text" autocomplete="off" enterkeyhint="next" maxlength="${Later.MAX_STEP}" value="${esc(step.text)}" placeholder="${index ? "그다음 걸음" : "5분이면 끝나는 일부터"}" aria-label="걸음 ${index + 1}">
+      <select id="later-minutes-${index}" aria-label="걸음 ${index + 1} 걸리는 시간"><option value="0">시간</option>${Later.MINUTES.map((minutes) => `<option value="${minutes}"${minutes === step.minutes ? " selected" : ""}>${minutes}분</option>`).join("")}</select>
+      ${step.text || form.steps.length > 1 ? `<button type="button" class="icon-btn" data-action="later-step-remove" data-index="${index}" aria-label="걸음 ${index + 1} 지우기">${icons.close(16)}</button>` : ""}</div></li>`).join("");
     return `<form class="diary diary-write later-write" data-form="later" novalidate>
-      <header class="diary-write-head"><a class="icon-btn" href="#/later" aria-label="목록으로 돌아가기">${icons.left(22)}</a>
+      <header class="diary-write-head"><a class="icon-btn" href="${form.item ? laterHref(form.item) : "#/later"}" aria-label="돌아가기">${icons.left(22)}</a>
         ${form.item ? `<button type="button" class="icon-btn danger-text" data-action="later-delete" aria-label="삭제">${icons.trash(19)}</button>` : ""}</header>
       ${form.restored ? '<p class="diary-note">쓰다 만 내용을 불러왔어요. <button type="button" data-action="diary-discard">지우고 처음부터</button></p>' : ""}
       <section><h2><label for="later-text">할 일</label> <small id="later-text-count">${diaryCount(form.text.length, Later.MAX_TEXT)}</small></h2>
         <textarea id="later-text" class="later-text" maxlength="${Later.MAX_TEXT}" rows="1" placeholder="해야 할 일이나 해 보고 싶은 일">${esc(form.text)}</textarea></section>
+      <section><h2>걸음 <small>${form.steps.filter((step) => step.text.trim()).length} / ${Later.MAX_STEPS}</small></h2><p class="diary-hint">비워 두고 나중에 적어도 돼요.</p><ol class="later-link-fields later-step-fields">${steps}</ol>
+        ${form.steps.length < Later.MAX_STEPS ? `<button type="button" class="later-link-add" data-action="later-step-add">${icons.plus(15)} 걸음 하나 더</button>` : ""}</section>
       <section><h2>링크 <small>${form.links.filter((link) => link.trim()).length} / ${Later.MAX_LINKS}</small></h2><div class="later-link-fields">${links}</div>
         ${form.links.length < Later.MAX_LINKS ? `<button type="button" class="later-link-add" data-action="later-link-add">${icons.plus(15)} 링크 하나 더</button>` : ""}</section>
       ${photoSection(form, "첫 번째 사진이 목록에 보여요.")}
@@ -1399,11 +1526,11 @@
     const form = viewState;
     if (form.adding) return;
     try {
-      const { removedPhotos } = Later.saveItem(laterFields(form), form.item?.id);
+      const { item, removedPhotos } = Later.saveItem(laterFields(form), form.item?.id);
       Diary.writeDraft(form.key, null);
       dropDiaryPhotos(removedPhotos);
       scheduleSync();
-      replaceHash("#/later");
+      replaceHash(form.item ? laterHref(item) : "#/later");
       showToast(form.item ? "고친 내용을 저장했어요." : "적어 두었어요.");
     } catch (error) {
       form.error = error instanceof Error ? error.message : "저장하지 못했어요.";
@@ -1419,6 +1546,45 @@
       render();
       if (item) showToast(item.done ? "해낸 일로 옮겼어요." : "다시 목록에 올렸어요.");
       return;
+    }
+    if (action === "later-step") {
+      const item = Later.toggleStep(target.dataset.id, Number(target.dataset.index));
+      if (!item) return render();
+      scheduleSync();
+      const onPage = parseRoute().name === "later-item";
+      const stepDone = item.steps[Number(target.dataset.index)].done;
+      if (stepDone) setLaterToday(item.id);
+      // On its own page the list already shows what comes next, so only the last step asks.
+      if (stepDone && !item.done && (!onPage || Later.nextStep(item) < 0)) form.sheet = item.id;
+      return render();
+    }
+    if (action === "later-go-on") return closeLaterSheet();
+    if (action === "later-rest" || action === "later-more") {
+      setLaterToday(target.dataset.id, action === "later-rest");
+      return closeLaterSheet();
+    }
+    if (action === "later-other") {
+      const { choices } = laterToday(Later.list().filter((item) => !item.done));
+      const at = choices.findIndex((item) => item.id === target.dataset.id);
+      if (choices.length) setLaterToday(choices[(at + 1) % choices.length].id);
+      return render();
+    }
+    if (action === "later-finish") {
+      const item = Later.toggleItem(target.dataset.id);
+      scheduleSync();
+      form.sheet = null;
+      if (parseRoute().name === "later") render();
+      else replaceHash("#/later");
+      if (item) showToast(item.done ? "해낸 일로 옮겼어요." : "다시 목록에 올렸어요.");
+      return;
+    }
+    if (action === "later-step-add") return addLaterStep();
+    if (action === "later-step-remove") {
+      form.steps = form.steps.filter((step, index) => index !== Number(target.dataset.index));
+      if (!form.steps.length) form.steps = [blankStep()];
+      form.error = "";
+      keepDiaryDraft();
+      return render();
     }
     if (action === "later-show-done") {
       form.showDone = !form.showDone;
@@ -1447,7 +1613,20 @@
     }
   }
 
+  function addLaterStep() {
+    if (viewState.steps.at(-1).text.trim() && viewState.steps.length < Later.MAX_STEPS) viewState.steps.push(blankStep());
+    render();
+    document.getElementById(`later-step-${viewState.steps.length - 1}`)?.focus();
+  }
+
   function laterInput(el) {
+    const [, kind, at] = el.id.match(/^later-(step|minutes)-(\d+)$/) ?? [];
+    if (kind) {
+      const step = viewState.steps[Number(at)];
+      if (kind === "step") step.text = el.value;
+      else step.minutes = Number(el.value);
+      return keepDiaryDraft();
+    }
     const index = el.id.startsWith("later-link-") ? Number(el.id.slice(11)) : -1;
     if (index >= 0) viewState.links[index] = el.value;
     else {
@@ -2110,6 +2289,7 @@
 
   document.addEventListener("click", (event) => {
     if (event.target.id === "todo-sheet") return closeTodoSheet();
+    if (event.target.id === "later-sheet") return closeLaterSheet();
     const target = event.target.closest("[data-action]");
     if (!target) {
       if (parseRoute().name === "todo" && viewState.todoCategoryId &&
@@ -2310,11 +2490,23 @@
     }
   });
 
+  // Enter in a step moves on to the next one instead of saving the whole form.
+  document.addEventListener("keydown", (event) => {
+    if (event.key !== "Enter" || event.isComposing || !viewState.later || !/^later-step-\d+$/.test(event.target.id)) return;
+    event.preventDefault();
+    addLaterStep();
+  });
+
   document.addEventListener("cancel", (event) => {
     if (event.target.id === "diary-viewer") {
       event.preventDefault();
       viewState.viewer = null;
       render();
+      return;
+    }
+    if (event.target.id === "later-sheet") {
+      event.preventDefault();
+      closeLaterSheet();
       return;
     }
     if (event.target.id !== "todo-sheet") return;
@@ -2458,7 +2650,7 @@
     if (dataChanged && route.name === "edit" && viewState.missing && findCampaign(route.id)) {
       viewState = freshView(route);
       render();
-    } else if ((dataChanged || connectionChanged || (todo && (route.name === "todo" || route.name === "todo-settings")) || (diary && route.name === "diary") || (later && route.name === "later"))
+    } else if ((dataChanged || connectionChanged || (todo && (route.name === "todo" || route.name === "todo-settings")) || (diary && route.name === "diary") || (later && (route.name === "later" || route.name === "later-item")))
       && route.name !== "edit" && route.name !== "new" && route.name !== "diary-write" && route.name !== "later-write") {
       render();
     }

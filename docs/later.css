@@ -212,3 +212,281 @@
 .later .diary-empty {
   text-align: center;
 }
+
+/* Today's step */
+.later-today {
+  --pink: #f5307d;
+  padding-bottom: 10px;
+}
+
+.later-today h2,
+.later-heading {
+  margin: 0 0 10px;
+  font-size: 15px;
+  font-weight: 700;
+}
+
+.later-today-from {
+  display: inline-block;
+  padding: 4px 0;
+  color: var(--sub);
+  font-size: 14px;
+  overflow-wrap: anywhere;
+}
+
+.later-today-from:hover {
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+
+.later-today strong {
+  display: block;
+  font-size: 34px;
+  font-weight: 800;
+  line-height: 1.2;
+  letter-spacing: -0.04em;
+  overflow-wrap: anywhere;
+}
+
+.later-today p {
+  margin: 8px 0 0;
+  color: var(--sub);
+  font-size: 14px;
+}
+
+.later-today .later-links {
+  margin: 2px 0 -6px;
+}
+
+.later-today-actions {
+  display: flex;
+  gap: 8px;
+  max-width: 420px;
+  margin-top: 22px;
+}
+
+.later-today-actions .btn {
+  flex: 1;
+  height: 52px;
+  font-size: 16px;
+}
+
+.later-today-actions .btn.primary {
+  flex: 1.6;
+}
+
+.later-stairs {
+  display: block;
+  width: 46px;
+  overflow: visible;
+  fill: none;
+  stroke: var(--ink);
+  stroke-width: 1;
+}
+
+.later-stairs.big {
+  width: 100%;
+  max-width: 420px;
+  margin-top: 20px;
+  stroke-width: 1.5;
+}
+
+.later-stairs .fill {
+  fill: var(--ink);
+  stroke: none;
+}
+
+.later-stairs circle {
+  fill: #f5307d;
+  stroke: none;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .later-stairs.climb circle {
+    animation: later-climb 0.5s 0.15s cubic-bezier(0.3, 0, 0.2, 1) backwards;
+  }
+}
+
+@keyframes later-climb {
+  from { transform: translate(var(--dx), var(--dy)); }
+  55% { transform: translate(calc(var(--dx) * 0.55), -12px); }
+}
+
+.later-side {
+  display: grid;
+  flex: none;
+  justify-items: end;
+  align-self: center;
+  gap: 10px;
+  margin-left: 10px;
+}
+
+.later-side .later-photo {
+  width: 60px;
+  margin-left: 0;
+}
+
+.later-sheet p {
+  margin: 6px 0 -8px;
+  color: var(--sub);
+  font-size: 14px;
+}
+
+.later-sheet h3 {
+  margin: 0 0 6px;
+  font-size: 24px;
+  font-weight: 800;
+  line-height: 1.3;
+  letter-spacing: -0.03em;
+  overflow-wrap: anywhere;
+}
+
+.later-sheet .later-stairs.big {
+  max-width: none;
+  margin-top: 8px;
+}
+
+/* One item */
+.later-item-page {
+  display: grid;
+  gap: 22px;
+}
+
+.later-item-page h1 {
+  margin: 0 0 6px;
+  font-size: 28px;
+  font-weight: 800;
+  line-height: 1.25;
+  letter-spacing: -0.035em;
+  overflow-wrap: anywhere;
+}
+
+.later-item-page .later-stairs.big {
+  margin-top: 0;
+}
+
+.later-steps,
+.later-step-fields {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.later-step {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  width: 100%;
+  min-height: 48px;
+  color: var(--sub);
+  font-size: 16px;
+  text-align: left;
+}
+
+.later-step i {
+  display: grid;
+  flex: 0 0 24px;
+  place-items: center;
+  height: 24px;
+  border: 1px dashed #8f8f8f;
+  border-radius: 50%;
+}
+
+.later-step span {
+  flex: 1;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.later-step small {
+  color: var(--muted);
+  font-size: 13px;
+}
+
+.later-step.next {
+  min-height: 56px;
+  color: var(--text);
+  font-size: 19px;
+  font-weight: 700;
+}
+
+.later-step.next i {
+  border-style: solid;
+}
+
+.later-step.done span {
+  text-decoration: line-through;
+}
+
+.later-step.done i {
+  border: 0;
+  background: var(--ink);
+  color: #fff;
+}
+
+.later-item-note {
+  margin: 0;
+  color: var(--sub);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.later-item-photos {
+  display: flex;
+  gap: 8px;
+}
+
+.later-item-photos img {
+  display: block;
+  width: 88px;
+  height: 88px;
+  border-radius: 20px;
+  background: #f1f1f1;
+  object-fit: cover;
+}
+
+.later-write .later-step-field {
+  display: flex;
+  align-items: center;
+  border: 1px solid #d9d9d9;
+  border-radius: 20px;
+}
+
+.later-write .later-step-field:focus-within {
+  border-color: var(--ink);
+}
+
+.later-write .later-step-field input {
+  flex: 1;
+  min-width: 0;
+  padding-right: 4px;
+  border: 0;
+  background: none;
+}
+
+.later-write .later-step-field.done input {
+  color: var(--muted);
+  text-decoration: line-through;
+}
+
+.later-write .later-step-field select {
+  flex: none;
+  width: auto;
+  height: 44px;
+  padding: 0 12px;
+  border: 0;
+  background: none;
+  color: var(--sub);
+  font-size: 16px;
+  text-align: right;
+  appearance: none;
+}
+
+.later-write .later-step-field .icon-btn {
+  position: static;
+  margin-right: 4px;
+}
+
+.later-write .later-step-fields {
+  margin-top: 10px;
+}
