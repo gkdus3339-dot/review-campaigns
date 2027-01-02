@@ -61,14 +61,25 @@
   line-height: 1.75;
 }
 
-.diary-head h1 {
-  position: relative;
-}
-
 .diary-month {
+  position: relative;
   display: flex;
   align-items: flex-end;
   gap: 5px;
+  color: inherit;
+  font-weight: inherit;
+}
+
+.diary-month::after {
+  content: "";
+  position: absolute;
+  inset: -8px -10px;
+}
+
+.diary-month:focus-visible {
+  outline: 2px solid var(--ink);
+  outline-offset: 8px;
+  border-radius: 4px;
 }
 
 .diary-head small {
@@ -77,20 +88,106 @@
   gap: 2px;
 }
 
-.diary-head select {
-  position: absolute;
-  inset: -8px -10px;
-  width: calc(100% + 20px);
-  height: calc(100% + 16px);
-  font-size: 16px;
-  opacity: 0;
-  cursor: pointer;
+/* Month picker */
+.diary-head {
+  position: relative;
 }
 
-.diary-head h1:focus-within {
-  outline: 2px solid var(--ink);
-  outline-offset: 8px;
-  border-radius: 4px;
+.diary-picker-away {
+  position: fixed;
+  inset: 0;
+  z-index: 20;
+  cursor: default;
+}
+
+.diary-picker {
+  position: absolute;
+  top: calc(100% + 10px);
+  left: 0;
+  z-index: 21;
+  width: min(100%, 340px);
+  padding: 10px 12px 12px;
+  border: 1px solid var(--ink);
+  border-radius: 24px;
+  background: var(--card);
+  box-shadow: 0 14px 34px rgb(0 0 0 / 14%);
+}
+
+.diary-picker-year {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-bottom: 6px;
+}
+
+.diary-picker-year strong {
+  color: var(--ink);
+  font-size: 18px;
+  font-variant-numeric: tabular-nums;
+}
+
+.diary-picker-year button {
+  display: grid;
+  place-items: center;
+  width: 44px;
+  height: 44px;
+  border-radius: 50%;
+}
+
+.diary-picker-months {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 6px;
+}
+
+.diary-picker-months button {
+  display: grid;
+  align-content: center;
+  justify-items: center;
+  min-height: 56px;
+  border-radius: 16px;
+  color: var(--muted);
+  font-size: 15px;
+  font-weight: 450;
+}
+
+.diary-picker-months .written {
+  background: #f1f1f1;
+  color: var(--text);
+  font-weight: 750;
+}
+
+.diary-picker-months small {
+  margin: 0;
+  color: var(--muted);
+  font-size: 11px;
+  font-weight: 500;
+  line-height: 1.35;
+}
+
+.diary-picker-months .today {
+  color: #0875c8;
+}
+
+.diary-picker-months [aria-current] {
+  background: var(--ink);
+  color: #fff;
+}
+
+.diary-picker-months [aria-current] small {
+  color: #d6d6d6;
+}
+
+.diary-picker button:disabled {
+  color: #c4c4c4;
+  cursor: default;
+}
+
+@media (hover: hover) {
+  .diary-picker-year button:not(:disabled):hover,
+  .diary-picker-months button:not(:disabled, [aria-current]):hover {
+    background: #e6e6e6;
+  }
 }
 
 .diary-month-nav {

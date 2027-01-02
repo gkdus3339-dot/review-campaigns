@@ -233,6 +233,7 @@
         sort: "urgent",
       };
     }
+    if (route.name === "diary") calendarViews.diary.pickYear = null;
     if (route.name === "calendar" || route.name === "todo" || route.name === "diary" || route.name === "later") return calendarViews[route.name];
     if (route.name === "diary-write") return diaryForm(route);
     if (route.name === "later-write") return laterForm(route);
@@ -1002,7 +1003,8 @@
       return `<button type="button" class="${classes}" id="diary-day-${date}" data-action="cal-day" data-date="${date}" aria-pressed="${date === day}" aria-label="${esc(label)}"><span class="diary-cell-num">${Number(date.slice(8))}</span><span class="diary-tile">${tile}${special ? `<span class="diary-star">${icons.star(10)}</span>` : ""}</span></button>`;
     });
     return `<div class="diary"><header class="diary-head">
-        <h1 aria-label="${esc(RN.monthLabel(current))}"><span class="diary-month" aria-hidden="true"><span class="diary-num">${Number(current.slice(5))}</span><span class="diary-weekday">월</span><small>${current.slice(0, 4)}${icons.down(14)}</small></span>${diaryMonths(current, entries)}</h1>
+        <h1><button type="button" id="diary-month" class="diary-month" data-action="diary-month-open" aria-expanded="${Boolean(viewState.pickYear)}" aria-label="${esc(RN.monthLabel(current))}, 다른 달로 가기"><span class="diary-num">${Number(current.slice(5))}</span><span class="diary-weekday">월</span><small>${current.slice(0, 4)}${icons.down(14)}</small></button></h1>
+        ${viewState.pickYear ? diaryMonths(current, entries) : ""}
         <div class="diary-month-nav"><button type="button" id="diary-prev" data-action="cal-prev" aria-label="이전 달">${icons.left(18)}</button><button type="button" id="diary-next" data-action="cal-next" aria-label="다음 달">${icons.right(18)}</button></div>
       </header>
       <div class="todo-workspace">
@@ -1011,15 +1013,27 @@
       </div>${diaryViewer(entries)}</div>`;
   }
 
-  // Lists the months that have a diary, so an old one is a tap away.
+  // One year at a time; months with a diary stand out and show how many.
   function diaryMonths(current, entries) {
-    const counts = new Map([[current, 0], [RN.monthKey(state.today), 0]]);
+    const year = viewState.pickYear;
+    const thisMonth = RN.monthKey(state.today);
+    const shown = Number(current.slice(0, 4));
+    const first = Math.min(shown, Number((entries[0]?.date ?? state.today).slice(0, 4)));
+    const last = Math.max(shown, Number(thisMonth.slice(0, 4)));
+    const counts = new Map();
     for (const { date } of entries) counts.set(date.slice(0, 7), (counts.get(date.slice(0, 7)) ?? 0) + 1);
-    const years = new Map();
-    for (const key of [...counts.keys()].sort().reverse()) years.set(key.slice(0, 4), (years.get(key.slice(0, 4)) ?? []).concat(key));
-    const groups = [...years].map(([year, keys]) => `<optgroup label="${year}년">${keys.map((key) =>
-      `<option value="${key}"${key === current ? " selected" : ""}>${year}년 ${Number(key.slice(5))}월${counts.get(key) ? ` · ${counts.get(key)}개` : ""}</option>`).join("")}</optgroup>`).join("");
-    return `<select id="diary-month" aria-label="다른 달로 가기">${groups}</select>`;
+    const months = Array.from({ length: 12 }, (_, index) => {
+      const key = `${year}-${String(index + 1).padStart(2, "0")}`;
+      const count = counts.get(key);
+      const classes = [count && "written", key === thisMonth && "today"].filter(Boolean).join(" ");
+      return `<button type="button" id="diary-pick-${key}" class="${classes}" data-action="diary-month-pick" data-month="${key}"${key === current ? ' aria-current="true"' : ""}${key > thisMonth && key !== current ? " disabled" : ""}>${index + 1}월${count ? `<small>${count}개</small>` : ""}</button>`;
+    }).join("");
+    const turn = (id, to, label, mark) => `<button type="button" id="diary-year-${id}" data-action="diary-month-year" data-year="${to}" aria-label="${label}"${to < first || to > last ? " disabled" : ""}>${mark}</button>`;
+    return `<button type="button" class="diary-picker-away" data-action="diary-month-close" tabindex="-1" aria-label="달 고르기 닫기"></button>
+        <div class="diary-picker" role="dialog" aria-label="달 고르기">
+          <div class="diary-picker-year">${turn("prev", year - 1, "이전 해", icons.left(18))}<strong aria-live="polite">${year}년</strong>${turn("next", year + 1, "다음 해", icons.right(18))}</div>
+          <div class="diary-picker-months">${months}</div>
+        </div>`;
   }
 
   function diaryDay(day, entries) {
@@ -1259,9 +1273,30 @@
     }
   }
 
+  function closeDiaryMonths() {
+    viewState.pickYear = null;
+    render();
+    document.getElementById("diary-month")?.focus({ preventScroll: true });
+  }
+
   function diaryAction(action, target) {
     const form = viewState;
     const { id } = target.dataset;
+    if (action === "diary-month-open") {
+      form.pickYear = form.pickYear ? null : Number((form.month || state.today).slice(0, 4));
+      return render();
+    }
+    if (action === "diary-month-year") {
+      form.pickYear = Number(target.dataset.year);
+      return render();
+    }
+    if (action === "diary-month-pick") {
+      const { month } = target.dataset;
+      const first = Diary.list().find((entry) => entry.date.startsWith(month));
+      form.month = month;
+      form.selected = month === RN.monthKey(state.today) ? state.today : first?.date ?? `${month}-01`;
+    }
+    if (action === "diary-month-pick" || action === "diary-month-close") return closeDiaryMonths();
     if (action === "diary-view") {
       form.viewer = { id, index: Number(target.dataset.index) };
       return render();
@@ -1918,6 +1953,7 @@
   }
   document.addEventListener("keydown", (event) => {
     todoKeyboard = true;
+    if (event.key === "Escape" && parseRoute().name === "diary" && viewState.pickYear) return closeDiaryMonths();
     if (todoDrag && event.key === "Escape") {
       event.preventDefault();
       clearTodoDrag();
@@ -2330,13 +2366,6 @@
     if (!(el instanceof HTMLElement)) return;
     if (el.id === "backup-file") {
       if (el.files[0]) void restoreBackup(el.files[0]);
-      return;
-    }
-    if (el.id === "diary-month") {
-      Object.assign(calendarViews.diary, { month: el.value, selected: null, viewer: null });
-      const first = Diary.list().find((entry) => entry.date.startsWith(el.value));
-      if (first) calendarViews.diary.selected = first.date;
-      render();
       return;
     }
     if (el.id === "diary-photo-input") {
