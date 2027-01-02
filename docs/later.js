@@ -109,6 +109,12 @@
     return { item, removedPhotos: (previous?.photos ?? []).filter((id) => !photos.includes(id)) };
   }
 
+  function addStep(itemId, text, minutes = 0) {
+    const item = list().find((row) => row.id === itemId);
+    if (!item) throw new Error("적어 둔 일을 찾지 못했어요.");
+    return saveItem({ ...item, steps: [...(item.steps ?? []), { text, minutes, done: false }] }, itemId).item;
+  }
+
   function toggleItem(itemId) {
     const data = read();
     const item = data.items.find((row) => row.id === itemId && !row.deleted);
@@ -151,6 +157,6 @@
 
   window.ReviewNotesLater = {
     storageKey, MAX_TEXT, MAX_NOTE, MAX_LINKS, MAX_PHOTOS, MAX_STEPS, MAX_STEP, MINUTES,
-    read, write, normalize, merge, snapshot, list, saveItem, toggleItem, toggleStep, nextStep, queue, deleteItem, linkName, title,
+    read, write, normalize, merge, snapshot, list, saveItem, addStep, toggleItem, toggleStep, nextStep, queue, deleteItem, linkName, title,
   };
 })();

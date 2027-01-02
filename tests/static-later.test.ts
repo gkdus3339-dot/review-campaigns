@@ -160,3 +160,20 @@ test("steps are tidied, ticked one by one, and the shortest next step comes firs
   assert.throws(() => phone.Later.saveItem(item({ text: "가", steps: steps(1, "가".repeat(61)) })), /60자/);
   assert.equal(JSON.stringify(phone.Later.read()), before);
 });
+
+test("a step can be added on its own, without touching the rest of the item", async () => {
+  const phone = device(server());
+  await phone.sync.connect("");
+  const { item: saved } = phone.Later.saveItem(item({ text: "강의", note: "밤에", links: ["https://example.com/a"] }));
+  phone.Later.addStep(saved.id, "  몇 강인지  세기 ", 5);
+  phone.Later.toggleStep(saved.id, 0);
+  const added = phone.Later.addStep(saved.id, "1강 듣기");
+  assert.deepEqual(JSON.parse(JSON.stringify(added)), {
+    ...JSON.parse(JSON.stringify(saved)), updatedAt: added.updatedAt,
+    steps: [{ text: "몇 강인지 세기", minutes: 5, done: true }, { text: "1강 듣기", minutes: 0, done: false }],
+  });
+  assert.ok(added.updatedAt > saved.updatedAt);
+  for (let count = 2; count < 10; count += 1) phone.Later.addStep(saved.id, "가");
+  assert.throws(() => phone.Later.addStep(saved.id, "가"), /10개/);
+  assert.throws(() => phone.Later.addStep("none", "가"), /찾지 못했어요/);
+});
