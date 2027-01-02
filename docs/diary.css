@@ -262,10 +262,6 @@
   pointer-events: none;
 }
 
-.diary-cell.special:not(.photo) .diary-tile::before {
-  border-radius: 50%;
-}
-
 .diary-cell.special .diary-cell-num {
   color: #d01560;
 }
